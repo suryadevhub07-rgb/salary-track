@@ -1,0 +1,57 @@
+const jwt = require('jsonwebtoken');
+
+/**
+ * Extracts a JWT from the request using two strategies (in priority order):
+ *
+ * 1. Authorization: Bearer <token>  — used by Capacitor mobile clients.
+ *    Mobile WebViews cannot reliably send httpOnly cross-origin cookies, so
+ *    the mobile client stores the JWT securely and attaches it as a header.
+ *
+ * 2. finance_token httpOnly cookie   — used by the web browser and the
+ *    Electron desktop app. This path is completely unchanged.
+ *
+ * Both strategies produce req.userId from the same JWT_SECRET, so the same
+ * token works with either delivery mechanism.
+ */
+function extractToken(req) {
+  const authHeader = req.headers['authorization'];
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return { token: bearer, source: 'bearer' };
+  }
+  const cookie = req.cookies?.finance_token;
+  if (cookie) return { token: cookie, source: 'cookie' };
+  return null;
+}
+
+function requireAuth(req, res, next) {
+  const extracted = extractToken(req);
+  if (!extracted) {
+    return res.status(401).json({ message: 'Please log in to continue.' });
+  }
+
+  try {
+    const payload = jwt.verify(extracted.token, process.env.JWT_SECRET);
+    req.userId = payload.sub;
+    req.authSource = extracted.source; // available to routes if needed
+    next();
+  } catch {
+    // Only clear the cookie when that is what was used; leave bearer tokens
+    // to the client to discard.
+    if (extracted.source === 'cookie') {
+      res.clearCookie('finance_token', cookieOptions());
+    }
+    return res.status(401).json({ message: 'Your session has expired. Please log in again.' });
+  }
+}
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/',
+  };
+}
+
+module.exports = { requireAuth, cookieOptions };

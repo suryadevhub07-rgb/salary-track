@@ -1,0 +1,29 @@
+# ============================================================
+# .renderignore — files excluded from Render deployment
+# ============================================================
+# Render uploads the repo for building.  These paths are large
+# and not needed on the server — excluding them makes deploys
+# significantly faster.
+
+# Electron shell and compiled desktop installer
+desktop/
+release/
+
+# Client source (Render only runs the Express API server;
+# the built client/ dist is included only if you choose to
+# serve it from Express via CLIENT_DIST — in that case you
+# must run `npm --prefix client run build` as part of buildCommand
+# in render.yaml before this ignore applies differently).
+# For now we exclude the full client source tree.
+client/src/
+client/node_modules/
+client/public/
+
+# Local environment files — NEVER deploy these
+.env
+.env.*
+!.env.example
+
+# Dev tooling
+node_modules/.cache
+*.log

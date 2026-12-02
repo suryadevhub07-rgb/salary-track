@@ -1,0 +1,38 @@
+const mongoose = require('mongoose');
+
+const userSchema = new mongoose.Schema(
+  {
+    username: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 3,
+      maxlength: 24,
+      match: /^[a-zA-Z0-9_]+$/,
+    },
+    email: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      maxlength: 254,
+    },
+    passwordHash: { type: String, required: true, select: false },
+    salaryAmount: { type: Number, min: 0, default: 0 },
+    upiSalaryAmount: { type: Number, min: 0 },
+    cashSalaryAmount: { type: Number, min: 0 },
+    unallocatedSalaryAmount: { type: Number, min: 0 },
+    salaryPeriod: {
+      type: String,
+      enum: ['Weekly', 'Monthly', 'Yearly'],
+      default: 'Monthly',
+    },
+    avatar: { type: String, default: '' },
+  },
+  { timestamps: true },
+);
+
+userSchema.index({ username: 1 }, { unique: true });
+userSchema.index({ email: 1 }, { unique: true });
+
+module.exports = mongoose.model('User', userSchema);
