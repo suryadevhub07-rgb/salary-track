@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "A personal finance tracker with a React client and Express/MongoDB API.",
   "private": true,
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "main": "desktop/main.cjs",
   "scripts": {
     "dev": "concurrently \"npm run server:dev\" \"npm run client:dev\"",

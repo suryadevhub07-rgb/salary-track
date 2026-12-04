@@ -26,20 +26,24 @@ if (!process.env.JWT_SECRET) {
 // (http://127.0.0.1:<port>), so it is covered by the existing cookie path
 // and does NOT need to be listed here.
 // ---------------------------------------------------------------------------
-const primaryOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
-const capacitorOrigins = process.env.CAPACITOR_ORIGINS
-  ? process.env.CAPACITOR_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
-  : [];
-const allowedOrigins = [primaryOrigin, ...capacitorOrigins];
+const normalizeOrigin = (origin) => origin.trim().replace(/\/+$/, '');
+const parseOrigins = (value) => (value ? value.split(',').map(normalizeOrigin).filter(Boolean) : []);
+const primaryOrigins = parseOrigins(process.env.CLIENT_ORIGIN || 'http://localhost:5173');
+const capacitorOrigins = parseOrigins(process.env.CAPACITOR_ORIGINS);
+const allowedOrigins = [...new Set([...primaryOrigins, ...capacitorOrigins])];
 
 const app = express();
 app.disable('x-powered-by');
+if (process.env.DESKTOP_MODE !== '1') {
+  const trustProxy = process.env.TRUST_PROXY === undefined ? 1 : Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isInteger(trustProxy) && trustProxy >= 0 ? trustProxy : 1);
+}
 app.use(helmet());
 app.use(cors({
   origin: (requestOrigin, callback) => {
     // Allow requests with no origin (e.g. server-to-server, curl, Electron
     // localhost loads) and any explicitly allowed origin.
-    if (!requestOrigin || allowedOrigins.includes(requestOrigin)) {
+    if (!requestOrigin || allowedOrigins.includes(normalizeOrigin(requestOrigin))) {
       return callback(null, true);
     }
     callback(new Error(`CORS: origin '${requestOrigin}' is not allowed.`));
