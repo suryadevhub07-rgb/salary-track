@@ -1,18 +1,71 @@
 const express = require('express');
 const { z } = require('zod');
-const Expense = require('../models/Expense');
 const AdditionalIncome = require('../models/AdditionalIncome');
+const Expense = require('../models/Expense');
 const Salary = require('../models/Salary');
-const User = require('../models/User');
+const SavingsTransaction = require('../models/SavingsTransaction');
 const { requireAuth } = require('../middleware/auth');
 const validate = require('../middleware/validate');
 const asyncRoute = require('../utils/asyncRoute');
-const { PERIODS, getPeriodBounds } = require('../utils/periods');
+const { getMonthlyCategorySummary } = require('../utils/categoryLimits');
+const { getPeriodFinancialState } = require('../utils/periodBalances');
+const { PERIODS } = require('../utils/periods');
 const { getSalaryAmounts } = require('../utils/salaryAmounts');
-const { calculateBalances } = require('../utils/balances');
 
 const router = express.Router();
 router.use(requireAuth);
+
+async function buildSixMonthComparison(userId, fallbackSalary) {
+  const now = new Date();
+  const months = [];
+  for (let offset = 5; offset >= 0; offset -= 1) {
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    months.push({
+      offset,
+      start,
+      end,
+      key: start.toISOString().slice(0, 7),
+      label: start.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }),
+    });
+  }
+
+  const rangeStart = months[0].start;
+  const rangeEnd = months[months.length - 1].end;
+
+  const [expenses, incomes, salaries, savingsTxs] = await Promise.all([
+    Expense.find({ userId, date: { $gte: rangeStart, $lt: rangeEnd } }).select('date amount').lean(),
+    AdditionalIncome.find({ userId, date: { $gte: rangeStart, $lt: rangeEnd } }).select('date amount').lean(),
+    Salary.find({ userId, periodType: 'Monthly', startDate: { $gte: rangeStart, $lt: rangeEnd } }).lean(),
+    SavingsTransaction.find({ userId, date: { $gte: rangeStart, $lt: rangeEnd } }).select('date type amount').lean(),
+  ]);
+
+  const salaryMap = new Map();
+  for (const sal of salaries) {
+    salaryMap.set(sal.startDate.toISOString().slice(0, 7), getSalaryAmounts(sal).total);
+  }
+
+  return months.map((m) => {
+    const monthExpenses = expenses
+      .filter((e) => e.date >= m.start && e.date < m.end)
+      .reduce((sum, e) => sum + e.amount, 0);
+    const monthAdditional = incomes
+      .filter((i) => i.date >= m.start && i.date < m.end)
+      .reduce((sum, i) => sum + i.amount, 0);
+    const monthSalary = salaryMap.has(m.key) ? salaryMap.get(m.key) : (m.offset === 0 ? fallbackSalary : 0);
+    const monthGoalSaved = savingsTxs
+      .filter((t) => t.date >= m.start && t.date < m.end)
+      .reduce((sum, t) => sum + (t.type === 'deposit' ? t.amount : -t.amount), 0);
+    const monthIncome = monthSalary + monthAdditional;
+    return {
+      month: m.key,
+      label: m.label,
+      income: monthIncome,
+      expenses: monthExpenses,
+      savings: monthGoalSaved,
+    };
+  });
+}
 
 router.get(
   '/',
@@ -22,45 +75,35 @@ router.get(
     params: z.object({}),
   })),
   asyncRoute(async (req, res) => {
-    const user = await User.findById(req.userId).select('salaryAmount upiSalaryAmount cashSalaryAmount unallocatedSalaryAmount salaryPeriod username');
-    if (!user) return res.status(404).json({ message: 'User not found.' });
-    const periodType = req.validated.query.period || user.salaryPeriod;
-    const bounds = getPeriodBounds(periodType);
-    const endExclusive = new Date(bounds.endDate);
-    endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
-    const salary = await Salary.findOne({
-      userId: req.userId,
+    const state = await getPeriodFinancialState(req.userId, req.validated.query.period);
+    if (!state) return res.status(404).json({ message: 'User not found.' });
+
+    const {
+      user,
       periodType,
-      startDate: bounds.startDate,
-    }).lean();
-    const expenses = await Expense.find({
-      userId: req.userId,
-      date: { $gte: bounds.startDate, $lt: endExclusive },
-    }).select('date amount category paymentMethod').lean();
-    const additionalIncomes = await AdditionalIncome.find({
-      userId: req.userId,
-      date: { $gte: bounds.startDate, $lt: endExclusive },
-    }).select('amount paymentMethod').lean();
-    const totalExpenses = expenses.reduce((sum, expense) => sum + expense.amount, 0);
-    const salaryAmounts = getSalaryAmounts(salary || user, !salary);
-    const expenseAmounts = expenses.reduce((totals, expense) => {
-      if (expense.paymentMethod === 'UPI') totals.upi += expense.amount;
-      else if (expense.paymentMethod === 'Cash') totals.cash += expense.amount;
-      else totals.unclassified += expense.amount;
-      return totals;
-    }, { upi: 0, cash: 0, unclassified: 0 });
-    const additionalIncomeAmounts = additionalIncomes.reduce((totals, income) => {
-      totals[income.paymentMethod === 'UPI' ? 'upi' : 'cash'] += income.amount;
-      return totals;
-    }, { upi: 0, cash: 0 });
+      bounds,
+      salaryAmounts,
+      expenseAmounts,
+      additionalIncomeAmounts,
+      income,
+      available,
+      expenses,
+      goals,
+      totalGoalSaved,
+      totalGoalTarget,
+      periodNetSaved,
+    } = state;
+
+    const totalExpenses = expenseAmounts.upi + expenseAmounts.cash + expenseAmounts.unclassified;
     const additionalIncomeTotal = additionalIncomeAmounts.upi + additionalIncomeAmounts.cash;
     const additionalIncomeBreakdown = { ...additionalIncomeAmounts, total: additionalIncomeTotal };
-    const { income, savings } = calculateBalances(salaryAmounts, expenseAmounts, additionalIncomeAmounts);
-    const balance = savings.total;
+    const balance = available.total;
+
     const byCategory = {};
     for (const expense of expenses) {
       byCategory[expense.category] = (byCategory[expense.category] || 0) + expense.amount;
     }
+
     const trend = [];
     if (periodType === 'Yearly') {
       const monthlyExpenses = Array(12).fill(0);
@@ -89,6 +132,57 @@ router.get(
       }
     }
 
+    const now = new Date();
+    const [recentExpenses, recentIncomes, recentSavingsTxs, categorySummary, monthlyIncomeVsExpense] = await Promise.all([
+      Expense.find({ userId: req.userId }).sort({ date: -1, createdAt: -1 }).limit(6).lean(),
+      AdditionalIncome.find({ userId: req.userId }).sort({ date: -1, createdAt: -1 }).limit(4).lean(),
+      SavingsTransaction.find({ userId: req.userId }).sort({ date: -1, createdAt: -1 }).limit(4).lean(),
+      getMonthlyCategorySummary(req.userId, now.getUTCFullYear(), now.getUTCMonth() + 1),
+      buildSixMonthComparison(req.userId, salaryAmounts.total),
+    ]);
+
+    const recentTransactions = [
+      ...recentExpenses.map((item) => ({
+        _id: item._id,
+        kind: 'expense',
+        title: item.category,
+        subtitle: item.description || 'Expense',
+        amount: item.amount,
+        paymentMethod: item.paymentMethod || 'Unclassified',
+        date: item.date,
+        createdAt: item.createdAt,
+      })),
+      ...recentIncomes.map((item) => ({
+        _id: item._id,
+        kind: 'income',
+        title: 'Additional Income',
+        subtitle: `${item.paymentMethod} deposit`,
+        amount: item.amount,
+        paymentMethod: item.paymentMethod,
+        date: item.date,
+        createdAt: item.createdAt,
+      })),
+      ...recentSavingsTxs.map((item) => ({
+        _id: item._id,
+        kind: item.type === 'deposit' ? 'savings_deposit' : 'savings_withdraw',
+        title: item.goalName,
+        subtitle: item.type === 'deposit' ? 'Saved to goal' : 'Withdrawn from goal',
+        amount: item.amount,
+        paymentMethod: item.paymentMethod,
+        date: item.date,
+        createdAt: item.createdAt,
+      })),
+    ]
+      .sort((a, b) => new Date(b.date) - new Date(a.date) || new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 8);
+
+    const formattedGoals = goals.map((goal) => ({
+      ...goal,
+      remainingAmount: Math.max(0, goal.targetAmount - goal.savedAmount),
+      percentage: goal.targetAmount > 0 ? Math.min(100, (goal.savedAmount / goal.targetAmount) * 100) : 0,
+      completed: goal.savedAmount >= goal.targetAmount,
+    }));
+
     return res.json({
       username: user.username,
       periodType,
@@ -101,14 +195,23 @@ router.get(
       totalExpenses,
       expenseBreakdown: { ...expenseAmounts, total: totalExpenses },
       balance,
-      savingsBreakdown: { ...savings, total: balance },
+      savingsBreakdown: { ...available, total: balance },
       savingsPercentage: income.total > 0 ? (balance / income.total) * 100 : 0,
       expensesByCategory: Object.entries(byCategory).map(([category, amount]) => ({ category, amount })),
       trend,
-      recentExpenses: await Expense.find({ userId: req.userId })
-        .sort({ date: -1, createdAt: -1 })
-        .limit(5)
-        .lean(),
+      recentExpenses: recentExpenses.slice(0, 5),
+      recentTransactions,
+      goalSavings: {
+        totalSaved: totalGoalSaved,
+        totalTarget: totalGoalTarget,
+        remaining: Math.max(0, totalGoalTarget - totalGoalSaved),
+        percentage: totalGoalTarget > 0 ? Math.min(100, (totalGoalSaved / totalGoalTarget) * 100) : 0,
+        goalCount: formattedGoals.length,
+        periodNetSaved,
+        goals: formattedGoals.slice(0, 4),
+      },
+      categoryLimits: categorySummary.categories.filter((c) => c.monthlyLimit > 0 || c.spent > 0),
+      monthlyIncomeVsExpense,
     });
   }),
 );

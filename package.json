@@ -15,7 +15,7 @@
     "client:build": "npm --prefix client run build",
     "desktop": "electron .",
     "desktop:installer": "npm run client:build && electron-builder --win nsis",
-    "test": "node --test server/utils/balances.test.js"
+    "test": "node --test server/utils/balances.test.js server/config/db.test.js server/utils/financialTransactions.integration.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

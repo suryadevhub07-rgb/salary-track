@@ -4,6 +4,7 @@ const AdditionalIncome = require('../models/AdditionalIncome');
 const { requireAuth } = require('../middleware/auth');
 const validate = require('../middleware/validate');
 const asyncRoute = require('../utils/asyncRoute');
+const { withFinancialTransaction } = require('../utils/financialTransactions');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -52,12 +53,30 @@ function parseDate(date, timezoneOffsetMinutes = 0, rejectFuture = true) {
   return parsed;
 }
 
+const listSchema = z.object({
+  body: z.object({}),
+  query: z.object({
+    start: dateSchema.optional(),
+    end: dateSchema.optional(),
+    paymentMethod: z.enum(['Cash', 'UPI']).optional(),
+  }).refine((query) => !query.start || !query.end || query.start <= query.end, 'The start date must be before the end date.'),
+  params: z.object({}),
+});
+
 router.get(
   '/',
+  validate(listSchema),
   asyncRoute(async (req, res) => {
-    const incomes = await AdditionalIncome.find({ userId: req.userId })
+    const { start, end, paymentMethod } = req.validated.query;
+    const filter = { userId: req.userId };
+    if (start || end) {
+      filter.date = {};
+      if (start) filter.date.$gte = parseDate(start, 0, false);
+      if (end) filter.date.$lte = parseDate(end, 0, false);
+    }
+    if (paymentMethod) filter.paymentMethod = paymentMethod;
+    const incomes = await AdditionalIncome.find(filter)
       .sort({ date: -1, createdAt: -1 })
-      .limit(500)
       .lean();
     return res.json({ incomes });
   }),
@@ -70,23 +89,27 @@ router.post(
     const { timezoneOffsetMinutes = 0, ...input } = req.validated.body;
     const date = parseDate(input.date, timezoneOffsetMinutes);
     const filter = { userId: req.userId, requestId: input.requestId };
-    const existing = await AdditionalIncome.findOne(filter);
-    if (existing) return res.json({ income: existing, created: false });
+    const result = await withFinancialTransaction(req.userId, async (session) => {
+      const existing = await AdditionalIncome.findOne(filter).session(session);
+      if (existing) {
+        const requestMatches = existing.date.getTime() === date.getTime()
+          && existing.amount === input.amount
+          && existing.paymentMethod === input.paymentMethod;
+        if (!requestMatches) {
+          throw Object.assign(new Error('This request ID has already been used for different income.'), { status: 409 });
+        }
+        return { status: 200, body: { income: existing, created: false } };
+      }
 
-    try {
-      const income = await AdditionalIncome.create({
+      const income = new AdditionalIncome({
         ...input,
         date,
         userId: req.userId,
       });
-      return res.status(201).json({ income, created: true });
-    } catch (error) {
-      if (error.code === 11000) {
-        const income = await AdditionalIncome.findOne(filter);
-        if (income) return res.json({ income, created: false });
-      }
-      throw error;
-    }
+      await income.save({ session });
+      return { status: 201, body: { income, created: true } };
+    });
+    return res.status(result.status).json(result.body);
   }),
 );
 
@@ -98,12 +121,17 @@ router.patch(
     const timezoneOffsetMinutes = updates.timezoneOffsetMinutes || 0;
     delete updates.timezoneOffsetMinutes;
     if (updates.date) updates.date = parseDate(updates.date, timezoneOffsetMinutes);
-    const income = await AdditionalIncome.findOneAndUpdate(
-      { _id: req.validated.params.id, userId: req.userId },
-      { $set: updates },
-      { new: true, runValidators: true },
-    );
-    if (!income) return res.status(404).json({ message: 'Additional income transaction not found.' });
+    const income = await withFinancialTransaction(req.userId, async (session) => {
+      const updated = await AdditionalIncome.findOneAndUpdate(
+        { _id: req.validated.params.id, userId: req.userId },
+        { $set: updates },
+        { new: true, runValidators: true, session },
+      );
+      if (!updated) {
+        throw Object.assign(new Error('Additional income transaction not found.'), { status: 404 });
+      }
+      return updated;
+    });
     return res.json({ income });
   }),
 );
@@ -112,11 +140,15 @@ router.delete(
   '/:id',
   validate(idSchema),
   asyncRoute(async (req, res) => {
-    const income = await AdditionalIncome.findOneAndDelete({
-      _id: req.validated.params.id,
-      userId: req.userId,
+    await withFinancialTransaction(req.userId, async (session) => {
+      const deleted = await AdditionalIncome.findOneAndDelete({
+        _id: req.validated.params.id,
+        userId: req.userId,
+      }, { session });
+      if (!deleted) {
+        throw Object.assign(new Error('Additional income transaction not found.'), { status: 404 });
+      }
     });
-    if (!income) return res.status(404).json({ message: 'Additional income transaction not found.' });
     return res.json({ message: 'Additional income transaction deleted.' });
   }),
 );

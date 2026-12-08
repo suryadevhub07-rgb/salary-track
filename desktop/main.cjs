@@ -40,6 +40,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Salary Track',
+    icon: path.join(__dirname, 'salary-track.ico'),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -164,7 +165,7 @@ async function ensurePackagedConfiguration(userDataPath) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     const config = [
-      'MONGODB_URI=mongodb://127.0.0.1:27017/finance_tracker',
+      'MONGODB_URI=mongodb://127.0.0.1:27017/finance_tracker?replicaSet=rs0',
       `JWT_SECRET=${crypto.randomBytes(48).toString('hex')}`,
       '',
     ].join('\n');

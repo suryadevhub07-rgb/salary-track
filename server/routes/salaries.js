@@ -7,6 +7,7 @@ const validate = require('../middleware/validate');
 const asyncRoute = require('../utils/asyncRoute');
 const { PERIODS, getPeriodBounds } = require('../utils/periods');
 const { getSalaryAmounts } = require('../utils/salaryAmounts');
+const { withFinancialTransaction } = require('../utils/financialTransactions');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -30,7 +31,7 @@ const createSchema = z.object({
   params: z.object({}),
 });
 
-async function updateUserSalary(userId, salary, periodType) {
+async function updateUserSalary(userId, salary, periodType, session) {
   const amounts = getSalaryAmounts(salary);
   await User.updateOne(
     { _id: userId },
@@ -43,6 +44,7 @@ async function updateUserSalary(userId, salary, periodType) {
         salaryPeriod: periodType,
       },
     },
+    { session },
   );
 }
 
@@ -89,25 +91,19 @@ router.post(
       : { upiAmount: 0, cashAmount: 0, unallocatedAmount: amount, amount };
     const bounds = getPeriodBounds(periodType);
     const filter = { userId: req.userId, periodType, startDate: bounds.startDate };
-    const existing = await Salary.findOne(filter);
-    if (existing) {
-      await updateUserSalary(req.userId, existing, periodType);
-      return res.json({ salary: existing, created: false });
-    }
-
-    try {
-      const salary = await Salary.create({ ...filter, ...bounds, ...salaryAmounts });
-      await updateUserSalary(req.userId, salary, periodType);
-      return res.status(201).json({ salary, created: true });
-    } catch (error) {
-      if (error.code === 11000) {
-        const salary = await Salary.findOne(filter);
-        if (!salary) throw error;
-        await updateUserSalary(req.userId, salary, periodType);
-        return res.json({ salary, created: false });
+    const result = await withFinancialTransaction(req.userId, async (session) => {
+      const existing = await Salary.findOne(filter).session(session);
+      if (existing) {
+        await updateUserSalary(req.userId, existing, periodType, session);
+        return { status: 200, body: { salary: existing, created: false } };
       }
-      throw error;
-    }
+
+      const salary = new Salary({ ...filter, ...bounds, ...salaryAmounts });
+      await salary.save({ session });
+      await updateUserSalary(req.userId, salary, periodType, session);
+      return { status: 201, body: { salary, created: true } };
+    });
+    return res.status(result.status).json(result.body);
   }),
 );
 

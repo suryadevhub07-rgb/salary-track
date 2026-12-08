@@ -14,6 +14,8 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data.message || `Request failed (${response.status}).`);
     error.status = response.status;
+    if (data.limitStatus) error.limitStatus = data.limitStatus;
+    if (data.requiresConfirmation) error.requiresConfirmation = true;
     throw error;
   }
   return data;

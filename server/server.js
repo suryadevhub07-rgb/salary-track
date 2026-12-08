@@ -5,6 +5,7 @@ const express = require('express');
 const helmet = require('helmet');
 const path = require('node:path');
 const connectDatabase = require('./config/db');
+const { isReplicaSetRequiredError } = require('./utils/financialTransactions');
 
 if (!process.env.JWT_SECRET) {
   throw new Error('JWT_SECRET is missing. Add it to the root .env file before starting the server.');
@@ -50,14 +51,16 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json({ limit: '350kb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'salary-track' }));
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/categories', require('./routes/categories'));
 app.use('/api/expenses', require('./routes/expenses'));
 app.use('/api/additional-income', require('./routes/additionalIncome'));
 app.use('/api/salaries', require('./routes/salaries'));
+app.use('/api/savings', require('./routes/savings'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/profile', require('./routes/profile'));
@@ -77,7 +80,7 @@ app.use((req, res) => res.status(404).json({ message: 'The requested API route w
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (Number.isInteger(error.status) && error.status >= 400 && error.status < 500) {
-    return res.status(error.status).json({ message: error.message });
+    return res.status(error.status).json({ message: error.message, ...(error.response || {}) });
   }
   if (error.name === 'ValidationError' || error.name === 'CastError') {
     return res.status(400).json({ message: 'Please check the submitted information.' });
@@ -85,6 +88,12 @@ app.use((error, req, res, next) => {
   if (error.name === 'MongoServerSelectionError' || error.name === 'MongooseServerSelectionError') {
     console.error('MongoDB is unavailable:', error.message);
     return res.status(503).json({ message: 'The local MongoDB server is unavailable.' });
+  }
+  if (isReplicaSetRequiredError(error)) {
+    console.error('MongoDB transactions are unavailable:', error.message);
+    return res.status(503).json({
+      message: 'Financial updates require MongoDB running as a replica set. Configure the local MongoDB replica set or use MongoDB Atlas.',
+    });
   }
   console.error('API error:', error);
   return res.status(500).json({ message: 'Something went wrong. Please try again.' });

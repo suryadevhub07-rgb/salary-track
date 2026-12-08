@@ -1,28 +1,138 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
 :root {
-  font-family: 'DM Sans', 'Segoe UI', sans-serif;
-  color: #33334a;
-  background: #f5f4fb;
+  font-family: 'DM Sans', 'Segoe UI', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-optical-sizing: auto;
   font-weight: 400;
-  --ink: #33334a;
-  --muted: #89899f;
-  --purple: #7866ce;
-  --purple-dark: #6654bb;
-  --border: rgba(113, 104, 162, 0.11);
+
+  /* Light Theme Tokens */
+  --bg-app: #f3f6fa;
+  --bg-app-glow-1: rgba(16, 185, 129, 0.08);
+  --bg-app-glow-2: rgba(15, 23, 42, 0.04);
+  --bg-sidebar: rgba(255, 255, 255, 0.92);
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-subtle: #f1f5f9;
+  --bg-input: #ffffff;
+  --bg-input-disabled: #f1f5f9;
+  --bg-hover: #f1f5f9;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+
+  --accent: #059669;
+  --accent-bright: #10b981;
+  --accent-hover: #047857;
+  --accent-soft: rgba(16, 185, 129, 0.11);
+  --accent-border: rgba(16, 185, 129, 0.28);
+  --accent-text: #047857;
+
+  --info: #0284c7;
+  --info-soft: rgba(2, 132, 199, 0.12);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --danger: #e11d48;
+  --danger-soft: rgba(225, 29, 72, 0.11);
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.22);
+  --backdrop: rgba(15, 23, 42, 0.46);
+  --chart-grid: rgba(148, 163, 184, 0.25);
+
+  color: var(--text-primary);
+  background: var(--bg-app);
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: #f5f4fb; }
-button, input, select, textarea { font: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: not-allowed; opacity: 0.65; }
-a { color: inherit; text-decoration: none; }
-::selection { color: #423b72; background: #e3dcff; }
-#root { min-height: 100vh; }
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #080d18;
+  --bg-app-glow-1: rgba(16, 185, 129, 0.11);
+  --bg-app-glow-2: rgba(56, 189, 248, 0.06);
+  --bg-sidebar: rgba(13, 20, 36, 0.94);
+  --bg-surface: #0f172a;
+  --bg-elevated: #141f36;
+  --bg-subtle: #182540;
+  --bg-input: #0b1222;
+  --bg-input-disabled: #131c30;
+  --bg-hover: rgba(30, 41, 59, 0.72);
 
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+
+  --border-subtle: rgba(148, 163, 184, 0.13);
+  --border-strong: rgba(148, 163, 184, 0.24);
+
+  --accent: #10b981;
+  --accent-bright: #34d399;
+  --accent-hover: #059669;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(52, 211, 153, 0.32);
+  --accent-text: #34d399;
+
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.15);
+
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.25), 0 12px 30px rgba(0, 0, 0, 0.25);
+  --shadow-card-hover: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.65);
+  --backdrop: rgba(2, 6, 16, 0.72);
+  --chart-grid: rgba(148, 163, 184, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  color: var(--text-primary);
+  background: var(--bg-app);
+  transition: background-color 0.22s ease, color 0.22s ease;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::selection {
+  color: #fff;
+  background: var(--accent);
+}
+
+#root {
+  min-height: 100vh;
+}

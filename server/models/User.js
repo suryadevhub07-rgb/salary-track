@@ -18,6 +18,7 @@ const userSchema = new mongoose.Schema(
       maxlength: 254,
     },
     passwordHash: { type: String, required: true, select: false },
+    financialRevision: { type: Number, min: 0, default: 0 },
     salaryAmount: { type: Number, min: 0, default: 0 },
     upiSalaryAmount: { type: Number, min: 0 },
     cashSalaryAmount: { type: Number, min: 0 },

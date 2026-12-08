@@ -14,7 +14,9 @@ const settingSchema = new mongoose.Schema(
       enum: ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'CAD', 'AUD', 'JPY'],
       default: 'INR',
     },
-    appearance: { type: String, enum: ['Light', 'Dark'], default: 'Light' },
+    appearance: { type: String, enum: ['Light', 'Dark', 'System'], default: 'Light' },
+    limitWarnings: { type: Boolean, default: true },
+    savingsGoalAlerts: { type: Boolean, default: true },
   },
   { timestamps: true },
 );

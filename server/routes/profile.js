@@ -8,6 +8,7 @@ const validate = require('../middleware/validate');
 const asyncRoute = require('../utils/asyncRoute');
 const { PERIODS, getPeriodBounds } = require('../utils/periods');
 const { getSalaryAmounts } = require('../utils/salaryAmounts');
+const { withFinancialTransaction } = require('../utils/financialTransactions');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -59,55 +60,61 @@ router.patch(
     params: z.object({}),
   })),
   asyncRoute(async (req, res) => {
-    const updates = req.validated.body;
-    if (updates.username) {
-      updates.username = updates.username.toLowerCase();
-      const duplicate = await User.findOne({
-        _id: { $ne: req.userId },
-        username: updates.username,
-      });
-      if (duplicate) return res.status(409).json({ message: 'That username is already in use.' });
-    }
     try {
-      const currentUser = await User.findById(req.userId);
-      if (!currentUser) return res.status(404).json({ message: 'User not found.' });
-      const salaryWasUpdated = updates.salaryAmount !== undefined
-        || updates.upiSalaryAmount !== undefined
-        || updates.cashSalaryAmount !== undefined
-        || updates.unallocatedSalaryAmount !== undefined;
-      const userUpdates = { ...updates };
-      if (salaryWasUpdated) {
-        const current = getSalaryAmounts(currentUser, true);
-        const upi = updates.upiSalaryAmount ?? (updates.salaryAmount !== undefined ? 0 : current.upi);
-        const cash = updates.cashSalaryAmount ?? (updates.salaryAmount !== undefined ? 0 : current.cash);
-        const unallocated = updates.salaryAmount !== undefined
-          ? updates.salaryAmount
-          : updates.unallocatedSalaryAmount ?? current.unallocated;
-        userUpdates.upiSalaryAmount = upi;
-        userUpdates.cashSalaryAmount = cash;
-        userUpdates.unallocatedSalaryAmount = unallocated;
-        userUpdates.salaryAmount = upi + cash + unallocated;
-      }
-      const user = await User.findByIdAndUpdate(req.userId, { $set: userUpdates }, {
-        new: true,
-        runValidators: true,
-      });
-      if (!user) return res.status(404).json({ message: 'User not found.' });
-      if (salaryWasUpdated || updates.salaryPeriod !== undefined) {
-        const bounds = getPeriodBounds(user.salaryPeriod);
-        const salary = getSalaryAmounts(user, true);
-        await Salary.updateOne(
-          { userId: req.userId, periodType: user.salaryPeriod, startDate: bounds.startDate },
-          {
-            $set: {
-              amount: salary.total,
-              upiAmount: salary.upi,
-              cashAmount: salary.cash,
-              unallocatedAmount: salary.unallocated,
+      const updates = { ...req.validated.body };
+      if (updates.username) updates.username = updates.username.toLowerCase();
+      const user = await withFinancialTransaction(req.userId, async (session) => {
+        if (updates.username) {
+          const duplicate = await User.findOne({
+            _id: { $ne: req.userId },
+            username: updates.username,
+          }).session(session);
+          if (duplicate) throw Object.assign(new Error('That username is already in use.'), { status: 409 });
+        }
+
+        const currentUser = await User.findById(req.userId).session(session);
+        if (!currentUser) throw Object.assign(new Error('User not found.'), { status: 404 });
+        const salaryWasUpdated = updates.salaryAmount !== undefined
+          || updates.upiSalaryAmount !== undefined
+          || updates.cashSalaryAmount !== undefined
+          || updates.unallocatedSalaryAmount !== undefined;
+        const userUpdates = { ...updates };
+        if (salaryWasUpdated) {
+          const current = getSalaryAmounts(currentUser, true);
+          const upi = updates.upiSalaryAmount ?? (updates.salaryAmount !== undefined ? 0 : current.upi);
+          const cash = updates.cashSalaryAmount ?? (updates.salaryAmount !== undefined ? 0 : current.cash);
+          const unallocated = updates.salaryAmount !== undefined
+            ? updates.salaryAmount
+            : updates.unallocatedSalaryAmount ?? current.unallocated;
+          userUpdates.upiSalaryAmount = upi;
+          userUpdates.cashSalaryAmount = cash;
+          userUpdates.unallocatedSalaryAmount = unallocated;
+          userUpdates.salaryAmount = upi + cash + unallocated;
+        }
+        const updatedUser = await User.findByIdAndUpdate(req.userId, { $set: userUpdates }, {
+          new: true,
+          runValidators: true,
+          session,
+        });
+        if (!updatedUser) throw Object.assign(new Error('User not found.'), { status: 404 });
+        if (salaryWasUpdated || updates.salaryPeriod !== undefined) {
+          const bounds = getPeriodBounds(updatedUser.salaryPeriod);
+          const salary = getSalaryAmounts(updatedUser, true);
+          await Salary.updateOne(
+            { userId: req.userId, periodType: updatedUser.salaryPeriod, startDate: bounds.startDate },
+            {
+              $set: {
+                amount: salary.total,
+                upiAmount: salary.upi,
+                cashAmount: salary.cash,
+                unallocatedAmount: salary.unallocated,
+              },
             },
-          },
-        );
-      }
+            { session },
+          );
+        }
+        return updatedUser;
+      });
       return res.json({ user: publicUser(user) });
     } catch (error) {
       if (error.code === 11000) return res.status(409).json({ message: 'That username is already in use.' });
