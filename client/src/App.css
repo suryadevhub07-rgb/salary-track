@@ -630,7 +630,6 @@
 .session-loading-content {
   display: grid;
   justify-items: center;
-  gap: 25px;
   padding: 28px;
 }
 
@@ -721,30 +720,6 @@
 .session-loading-float-trend { top: 18%; right: 0; animation-delay: -2s; }
 .session-loading-float-plus { right: 8%; bottom: 5%; animation-delay: -0.5s; }
 
-.session-loading-message {
-  margin: 0;
-  color: var(--text-secondary);
-  font-family: 'Plus Jakarta Sans', 'DM Sans', sans-serif;
-  font-size: clamp(14px, 3.7vw, 16px);
-  font-weight: 600;
-  letter-spacing: -0.2px;
-  text-align: center;
-}
-
-.session-loading-dots {
-  display: inline-flex;
-  width: 1.15em;
-  justify-content: flex-start;
-}
-
-.session-loading-dots i {
-  font-style: normal;
-  animation: session-loading-dot 1.2s infinite;
-}
-
-.session-loading-dots i:nth-child(2) { animation-delay: 160ms; }
-.session-loading-dots i:nth-child(3) { animation-delay: 320ms; }
-
 @keyframes session-loading-spin {
   to { transform: rotate(360deg); }
 }
@@ -759,11 +734,6 @@
   50% { opacity: 0.9; transform: scale(1.12); }
 }
 
-@keyframes session-loading-dot {
-  0%, 60%, 100% { opacity: 0.25; }
-  30% { opacity: 1; }
-}
-
 @keyframes session-loading-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -775,8 +745,7 @@
   .session-loading-ring,
   .session-loading-ring-inner,
   .session-loading-icon,
-  .session-loading-float,
-  .session-loading-dots i {
+  .session-loading-float {
     animation: none;
   }
 

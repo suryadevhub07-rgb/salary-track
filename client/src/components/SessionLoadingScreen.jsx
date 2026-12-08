@@ -2,9 +2,7 @@ export default function SessionLoadingScreen({ exiting = false }) {
   return (
     <div
       className={`session-loading-screen${exiting ? ' is-exiting' : ''}`}
-      role="status"
-      aria-label="Preparing your dashboard"
-      aria-hidden={exiting || undefined}
+      aria-hidden="true"
     >
       <div className="session-loading-content">
         <div className="session-loading-art" aria-hidden="true">
@@ -18,9 +16,6 @@ export default function SessionLoadingScreen({ exiting = false }) {
             <img src="/icon-192.png" alt="" className="session-loading-icon" />
           </div>
         </div>
-        <p className="session-loading-message">
-          Preparing your dashboard<span className="session-loading-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
-        </p>
       </div>
     </div>
   );
