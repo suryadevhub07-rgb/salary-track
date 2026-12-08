@@ -357,7 +357,7 @@ export default function TransactionsPage() {
                   const sign = tx.kind === 'income' || (tx.kind === 'savings' && tx.raw.type === 'withdraw') ? '+' : '-';
                   return (
                     <tr key={`${tx.kind}-${tx.id}`}>
-                      <td>
+                      <td data-label="Transaction">
                         <div className="table-category">
                           <span className="table-category-icon">
                             {tx.kind === 'income' ? '+' : tx.kind === 'savings' ? <PiggyBank size={14} /> : tx.title.slice(0, 1)}
@@ -365,15 +365,15 @@ export default function TransactionsPage() {
                           <span><strong>{tx.title}</strong><small>{tx.subtitle}</small></span>
                         </div>
                       </td>
-                      <td>
+                      <td data-label="Type">
                         <span className={`status-badge ${tx.kind === 'income' ? 'ok' : tx.kind === 'savings' ? 'info' : 'neutral'}`}>
                           {tx.label}
                         </span>
                       </td>
-                      <td>{displayDate(tx.date)}</td>
-                      <td><span className="payment-tag">{tx.paymentMethod}</span></td>
-                      <td className="amount-cell">{sign}{formatMoney(tx.amount, settings.currency)}</td>
-                      <td>
+                      <td data-label="Date">{displayDate(tx.date)}</td>
+                      <td data-label="Method"><span className="payment-tag">{tx.paymentMethod}</span></td>
+                      <td className="amount-cell" data-label="Amount">{sign}{formatMoney(tx.amount, settings.currency)}</td>
+                      <td data-label="Actions">
                         <div className="row-actions">
                           <button className="icon-button" aria-label="View transaction details" onClick={() => setDetailTx(tx)}><Eye size={16} /></button>
                           {(tx.kind === 'expense' || tx.kind === 'income' || tx.kind === 'savings') && (

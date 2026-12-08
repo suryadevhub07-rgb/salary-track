@@ -3,6 +3,6 @@ import { useAuth } from '../context/useAuth';
 
 export default function ProtectedRoute() {
   const { user, loading } = useAuth();
-  if (loading) return <div className="screen-loader">Loading your secure account…</div>;
+  if (loading) return null;
   return user ? <Outlet /> : <Navigate to="/login" replace />;
 }

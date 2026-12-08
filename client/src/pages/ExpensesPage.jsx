@@ -340,16 +340,16 @@ export default function ExpensesPage() {
               <tbody>
                 {expenses.map((expense) => (
                   <tr key={expense._id}>
-                    <td>
+                    <td data-label="Expense">
                       <div className="table-category">
                         <span className="table-category-icon">{expense.category.slice(0, 1)}</span>
                         <span><strong>{expense.category}</strong><small>{expense.description || 'Personal expense'}</small></span>
                       </div>
                     </td>
-                    <td>{displayDate(expense.date)}</td>
-                    <td><span className="payment-tag">{expense.paymentMethod || 'Unclassified'}</span></td>
-                    <td className="amount-cell">{formatMoney(expense.amount, settings.currency)}</td>
-                    <td>
+                    <td data-label="Date">{displayDate(expense.date)}</td>
+                    <td data-label="Payment"><span className="payment-tag">{expense.paymentMethod || 'Unclassified'}</span></td>
+                    <td className="amount-cell" data-label="Amount">{formatMoney(expense.amount, settings.currency)}</td>
+                    <td data-label="Actions">
                       <div className="row-actions">
                         <button className="icon-button" aria-label={`Edit ${expense.category} expense`} onClick={() => startEditing(expense)}><Pencil size={16} /></button>
                         <button className="icon-button danger-icon" aria-label={`Delete ${expense.category} expense`} onClick={() => setDeleteTarget(expense)}><Trash2 size={16} /></button>

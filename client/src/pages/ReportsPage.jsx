@@ -340,10 +340,10 @@ export default function ReportsPage() {
                   <tbody>
                     {report.expenses.slice().reverse().map((expense) => (
                       <tr key={expense._id}>
-                        <td><div className="table-category"><span className="table-category-icon">{expense.category.slice(0, 1)}</span><span><strong>{expense.category}</strong><small>{expense.description || 'Personal expense'}</small></span></div></td>
-                        <td>{displayDate(expense.date)}</td>
-                        <td><span className="payment-tag">{expense.paymentMethod || 'Unclassified'}</span></td>
-                        <td className="amount-cell">{formatMoney(expense.amount, settings.currency)}</td>
+                        <td data-label="Expense"><div className="table-category"><span className="table-category-icon">{expense.category.slice(0, 1)}</span><span><strong>{expense.category}</strong><small>{expense.description || 'Personal expense'}</small></span></div></td>
+                        <td data-label="Date">{displayDate(expense.date)}</td>
+                        <td data-label="Payment mode"><span className="payment-tag">{expense.paymentMethod || 'Unclassified'}</span></td>
+                        <td className="amount-cell" data-label="Amount">{formatMoney(expense.amount, settings.currency)}</td>
                       </tr>
                     ))}
                   </tbody>

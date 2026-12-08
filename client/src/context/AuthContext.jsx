@@ -3,6 +3,7 @@ import { AuthContext } from './authContextStore';
 import { api } from '../services/api';
 
 const THEME_STORAGE_KEY = 'salary-track-appearance';
+const SESSION_RESTORE_TIMEOUT_MS = 15000;
 const validAppearances = new Set(['Light', 'Dark', 'System']);
 
 function getInitialAppearance() {
@@ -80,13 +81,29 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    api.get('/auth/me')
-      .then(({ user: currentUser }) => setUser(currentUser))
-      .catch((error) => {
-        if (error.status !== 401) console.error('Could not restore the session:', error);
-        setUser(null);
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), SESSION_RESTORE_TIMEOUT_MS);
+
+    api.get('/auth/me', { signal: controller.signal })
+      .then(({ user: currentUser }) => {
+        if (active) setUser(currentUser);
       })
-      .finally(() => setLoading(false));
+      .catch((error) => {
+        if (active) {
+          if (error.status !== 401) console.error('Could not restore the session:', error);
+          setUser(null);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {

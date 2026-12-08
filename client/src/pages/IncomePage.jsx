@@ -233,11 +233,11 @@ export default function IncomePage() {
               <tbody>
                 {incomes.map((inc) => (
                   <tr key={inc._id}>
-                    <td><div className="table-category"><span className="table-category-icon">+</span><span><strong>Additional Income</strong><small>Extra {inc.paymentMethod} credit</small></span></div></td>
-                    <td>{displayDate(inc.date)}</td>
-                    <td><span className="payment-tag">{inc.paymentMethod}</span></td>
-                    <td className="amount-cell">{formatMoney(inc.amount, settings.currency)}</td>
-                    <td>
+                    <td data-label="Type"><div className="table-category"><span className="table-category-icon">+</span><span><strong>Additional Income</strong><small>Extra {inc.paymentMethod} credit</small></span></div></td>
+                    <td data-label="Date">{displayDate(inc.date)}</td>
+                    <td data-label="Method"><span className="payment-tag">{inc.paymentMethod}</span></td>
+                    <td className="amount-cell" data-label="Amount">{formatMoney(inc.amount, settings.currency)}</td>
+                    <td data-label="Actions">
                       <div className="row-actions">
                         <button className="icon-button" aria-label="Edit income" onClick={() => { setEditingIncomeId(inc._id); setIncomeForm({ date: new Date(inc.date).toISOString().slice(0, 10), amount: String(inc.amount), paymentMethod: inc.paymentMethod }); }}><Pencil size={16} /></button>
                         <button className="icon-button danger-icon" aria-label="Delete income" onClick={() => setDeleteTarget(inc)}><Trash2 size={16} /></button>

@@ -291,11 +291,11 @@ export default function SavingsPage() {
               <tbody>
                 {transactions.map((tx) => (
                   <tr key={tx._id}>
-                    <td><div className="table-category"><span className="table-category-icon"><PiggyBank size={15} /></span><span><strong>{tx.goalName}</strong><small>{tx.note || (tx.type === 'deposit' ? 'Savings deposit' : 'Savings withdrawal')}</small></span></div></td>
-                    <td><span className={`status-badge ${tx.type === 'deposit' ? 'ok' : 'warning'}`}>{tx.type === 'deposit' ? 'Deposit' : 'Withdraw'}</span></td>
-                    <td>{displayDate(tx.date)}</td>
-                    <td><span className="payment-tag">{tx.paymentMethod}</span></td>
-                    <td className="amount-cell">{tx.type === 'deposit' ? '+' : '-'}{formatMoney(tx.amount, settings.currency)}</td>
+                    <td data-label="Goal"><div className="table-category"><span className="table-category-icon"><PiggyBank size={15} /></span><span><strong>{tx.goalName}</strong><small>{tx.note || (tx.type === 'deposit' ? 'Savings deposit' : 'Savings withdrawal')}</small></span></div></td>
+                    <td data-label="Type"><span className={`status-badge ${tx.type === 'deposit' ? 'ok' : 'warning'}`}>{tx.type === 'deposit' ? 'Deposit' : 'Withdraw'}</span></td>
+                    <td data-label="Date">{displayDate(tx.date)}</td>
+                    <td data-label="Source / Target"><span className="payment-tag">{tx.paymentMethod}</span></td>
+                    <td className="amount-cell" data-label="Amount">{tx.type === 'deposit' ? '+' : '-'}{formatMoney(tx.amount, settings.currency)}</td>
                   </tr>
                 ))}
               </tbody>
