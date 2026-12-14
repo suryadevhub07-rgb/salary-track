@@ -5,6 +5,7 @@ const express = require('express');
 const helmet = require('helmet');
 const path = require('node:path');
 const connectDatabase = require('./config/db');
+const bootstrapAdmin = require('./utils/bootstrapAdmin');
 const { isReplicaSetRequiredError } = require('./utils/financialTransactions');
 
 if (!process.env.JWT_SECRET) {
@@ -53,6 +54,15 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+global.__salaryTrackApiErrorCount = 0;
+app.use((req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 500) global.__salaryTrackApiErrorCount += 1;
+    return originalJson(body);
+  };
+  next();
+});
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'salary-track' }));
 app.use('/api/auth', require('./routes/auth'));
@@ -65,6 +75,7 @@ app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/profile', require('./routes/profile'));
 app.use('/api/settings', require('./routes/settings'));
+app.use('/api/admin', require('./routes/admin'));
 
 if (process.env.CLIENT_DIST) {
   const clientDist = path.resolve(process.env.CLIENT_DIST);
@@ -105,7 +116,8 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 }
 
 connectDatabase()
-  .then(() => {
+  .then(async () => {
+    await bootstrapAdmin();
     const onListening = () => {
       const address = server.address();
       const actualPort = typeof address === 'object' && address ? address.port : port;

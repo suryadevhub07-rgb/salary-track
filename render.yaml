@@ -69,6 +69,19 @@ services:
       - key: JWT_SECRET
         sync: false
 
+      # Separate secret for Super Admin bearer/session JWTs.
+      - key: ADMIN_JWT_SECRET
+        sync: false
+
+      # Super Admin bootstrap credentials are optional and should be disabled
+      # after the first admin account is created.
+      - key: SUPER_ADMIN_BOOTSTRAP_ENABLED
+        value: "0"
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+
       # The origin of your hosted web frontend (if you deploy client/ separately).
       # Example: https://salary-track.netlify.app
       # During initial testing you can set this to your Render service URL itself

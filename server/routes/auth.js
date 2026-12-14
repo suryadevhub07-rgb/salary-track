@@ -111,6 +111,12 @@ router.post(
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ message: 'The username or password is incorrect.' });
     }
+    if (user.isBlocked) {
+      return res.status(403).json({ message: 'This account has been blocked. Contact support.' });
+    }
+    if (user.role === 'SUPER_ADMIN') {
+      return res.status(403).json({ message: 'Super Admin accounts must use the administration application.' });
+    }
 
     const token = setSessionCookie(res, user._id);
     // token is included in the body so Capacitor mobile clients can store it
@@ -127,6 +133,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const user = await User.findById(req.userId);
     if (!user) return res.status(401).json({ message: 'Your account is no longer available. Please log in again.' });
+    if (user.isBlocked) return res.status(403).json({ message: 'This account has been blocked. Contact support.' });
     return res.json({ user: publicUser(user) });
   }),
 );

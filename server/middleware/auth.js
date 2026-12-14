@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const User = require('../models/User');
 
 /**
  * Extracts a JWT from the request using two strategies (in priority order):
@@ -24,7 +25,7 @@ function extractToken(req) {
   return null;
 }
 
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const extracted = extractToken(req);
   if (!extracted) {
     return res.status(401).json({ message: 'Please log in to continue.' });
@@ -32,6 +33,19 @@ function requireAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(extracted.token, process.env.JWT_SECRET);
+    const user = await User.findById(payload.sub).select('_id isBlocked role');
+    if (!user) {
+      if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
+      return res.status(401).json({ message: 'Your account is no longer available. Please log in again.' });
+    }
+    if (user.isBlocked) {
+      if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
+      return res.status(403).json({ message: 'This account has been blocked. Contact support.' });
+    }
+    if (user.role === 'SUPER_ADMIN') {
+      if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
+      return res.status(403).json({ message: 'Super Admin accounts must use the administration application.' });
+    }
     req.userId = payload.sub;
     req.authSource = extracted.source; // available to routes if needed
     next();

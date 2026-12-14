@@ -1,0 +1,56 @@
+{
+  "name": "salary-track-super-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone Super Admin desktop application for Salary Track",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:4173 && electron . --dev\"",
+    "renderer:build": "vite build",
+    "build": "npm run renderer:build && electron-builder --win nsis --x64",
+    "electron": "electron ."
+  },
+  "dependencies": {
+    "recharts": "^3.6.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.4",
+    "concurrently": "^9.2.1",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.0.12",
+    "vite": "^7.1.7",
+    "wait-on": "^8.0.5"
+  },
+  "build": {
+    "appId": "com.salarytrack.superadmin",
+    "productName": "Salary Track Super Admin",
+    "directories": {
+      "output": "../release/super-admin",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] }
+      ],
+      "icon": "../desktop/salary-track.ico",
+      "artifactName": "Salary-Track-Super-Admin-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Salary Track Super Admin",
+      "uninstallDisplayName": "Salary Track Super Admin"
+    }
+  }
+}

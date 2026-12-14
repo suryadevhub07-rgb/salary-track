@@ -18,6 +18,13 @@ const userSchema = new mongoose.Schema(
       maxlength: 254,
     },
     passwordHash: { type: String, required: true, select: false },
+    role: {
+      type: String,
+      enum: ['USER', 'SUPER_ADMIN'],
+      default: 'USER',
+      index: true,
+    },
+    isBlocked: { type: Boolean, default: false, index: true },
     financialRevision: { type: Number, min: 0, default: 0 },
     salaryAmount: { type: Number, min: 0, default: 0 },
     upiSalaryAmount: { type: Number, min: 0 },
