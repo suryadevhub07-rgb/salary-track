@@ -435,14 +435,16 @@ router.patch('/users/:id/unblock', validate(z.object({
   params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
 })), asyncRoute((req, res) => setUserBlocked(req, res, false)));
 
-router.post('/users/:id/permanent-delete', validate(z.object({
+const permanentDeleteSchema = z.object({
   body: z.object({
     adminPassword: z.string().min(1).max(72),
     confirmation: z.literal('DELETE USER'),
   }),
   query: z.object({}),
   params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
-})), asyncRoute(async (req, res) => {
+});
+
+async function permanentlyDeleteUser(req, res) {
   const { adminPassword, confirmation } = req.validated.body;
   if (confirmation !== 'DELETE USER') return res.status(400).json({ message: 'Deletion confirmation phrase did not match.' });
 
@@ -456,9 +458,10 @@ router.post('/users/:id/permanent-delete', validate(z.object({
   if (!user) return res.status(404).json({ message: 'User not found.' });
 
   const session = await mongoose.startSession();
+  let deletionSummary;
   try {
     await session.withTransaction(async () => {
-      await Promise.all([
+      const deletionResults = await Promise.all([
         Expense.deleteMany({ userId }, { session }),
         AdditionalIncome.deleteMany({ userId }, { session }),
         Salary.deleteMany({ userId }, { session }),
@@ -468,22 +471,44 @@ router.post('/users/:id/permanent-delete', validate(z.object({
         ExpenseCategory.deleteMany({ userId }, { session }),
         User.deleteOne({ _id: userId, role: { $ne: 'SUPER_ADMIN' } }, { session }),
       ]);
+
+      const userDeletion = deletionResults[7];
+      if (!userDeletion?.deletedCount) {
+        throw Object.assign(new Error('The selected user account could not be deleted.'), { status: 409 });
+      }
+
+      await AdminActivity.create([{
+        adminId: req.adminId,
+        adminEmail: req.admin.email,
+        action: 'USER_PERMANENT_DELETED',
+        targetUserId: user._id,
+        result: 'SUCCESS',
+        details: `Permanently deleted user ${user.username}`,
+      }], { session });
+
+      deletionSummary = {
+        expensesDeleted: deletionResults[0].deletedCount,
+        additionalIncomeDeleted: deletionResults[1].deletedCount,
+        salariesDeleted: deletionResults[2].deletedCount,
+        savingsGoalsDeleted: deletionResults[3].deletedCount,
+        savingsTransactionsDeleted: deletionResults[4].deletedCount,
+        settingsDeleted: deletionResults[5].deletedCount,
+        expenseCategoriesDeleted: deletionResults[6].deletedCount,
+        userDeleted: userDeletion.deletedCount,
+      };
     });
   } finally {
     await session.endSession();
   }
 
-  await recordActivity({
-    adminId: req.adminId,
-    adminEmail: req.admin.email,
-    action: 'USER_PERMANENT_DELETED',
-    targetUserId: user._id,
-    result: 'SUCCESS',
-    details: `Permanently deleted user ${user.username}`,
+  return res.json({
+    message: 'The user account and associated financial data were permanently deleted.',
+    deletionSummary,
   });
+}
 
-  return res.json({ message: 'The user account and associated financial data were permanently deleted.' });
-}));
+router.delete('/users/:id', validate(permanentDeleteSchema), asyncRoute(permanentlyDeleteUser));
+router.post('/users/:id/permanent-delete', validate(permanentDeleteSchema), asyncRoute(permanentlyDeleteUser));
 
 router.get('/analytics', asyncRoute(async (req, res) => {
   const now = new Date();

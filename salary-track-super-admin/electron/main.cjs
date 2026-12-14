@@ -89,7 +89,7 @@ ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('admin-api-request', async (_event, request) => {
   const method = String(request.method || 'GET').toUpperCase();
   const pathValue = String(request.path || '');
-  if (!['GET', 'POST', 'PATCH'].includes(method) || !ALLOWED_ADMIN_PATH.test(pathValue)) {
+  if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method) || !ALLOWED_ADMIN_PATH.test(pathValue)) {
     return { ok: false, status: 400, message: 'Invalid admin API request.' };
   }
 

@@ -326,7 +326,7 @@ function Users() {
     const adminPassword = prompt('Re-enter your Super Admin password:', '');
     if (!adminPassword) return;
     try {
-      await api.request('POST', `/api/admin/users/${user._id}/permanent-delete`, { adminPassword, confirmation });
+      await api.request('DELETE', `/api/admin/users/${user._id}`, { adminPassword, confirmation });
       setRefresh((v) => v + 1);
     } catch (err) { alert(err.message); }
   }
