@@ -276,8 +276,9 @@ function Dashboard() {
   const cards = [
     ['Total users', stats.totalUsers, 'All registered accounts'],
     ['Active users', stats.activeUsers, 'Currently allowed'],
+    ['Inactive users', stats.inactiveUsers, 'No activity in configured period'],
     ['Blocked users', stats.blockedUsers, 'Backend enforced'],
-    ['New this month', stats.newThisMonth, 'Recent registrations'],
+    ['Activity unknown', stats.unknownUsers, 'No reliable activity recorded'],
     ['Transactions', stats.transactionCount, 'Financial records'],
   ];
   return <>
@@ -310,13 +311,29 @@ function Users() {
   }
   useEffect(() => { load(); }, [search, status, page, refresh]);
   async function changeBlock(user, block) {
-    if (!confirm(`Are you sure you want to ${block ? 'block' : 'unblock'} ${user.username}?`)) return;
-    try { await api.request('PATCH', `/api/admin/users/${user._id}/${block ? 'block' : 'unblock'}`); setRefresh((v) => v + 1); } catch (err) { alert(err.message); }
+    if (!confirm(`Are you sure you want to ${block ? 'temporarily block' : 'unblock'} ${user.username}?`)) return;
+    const reason = block ? (prompt('Optional block reason:', '') || '') : '';
+    try {
+      await api.request('PATCH', `/api/admin/users/${user._id}/${block ? 'block' : 'unblock'}`, { reason });
+      setRefresh((v) => v + 1);
+    } catch (err) { alert(err.message); }
+  }
+  async function permanentDelete(user) {
+    const warning = `PERMANENTLY DELETE ${user.username} (${user._id})?\nThis removes the account and all associated financial records.`;
+    if (!confirm(warning)) return;
+    const confirmation = prompt('Type DELETE USER to confirm permanent deletion:', '');
+    if (confirmation !== 'DELETE USER') return;
+    const adminPassword = prompt('Re-enter your Super Admin password:', '');
+    if (!adminPassword) return;
+    try {
+      await api.request('POST', `/api/admin/users/${user._id}/permanent-delete`, { adminPassword, confirmation });
+      setRefresh((v) => v + 1);
+    } catch (err) { alert(err.message); }
   }
   return <article className="panel users-panel">
-    <div className="table-toolbar"><div className="search-box"><input value={search} onChange={(e) => { setPage(1); setSearch(e.target.value); }} placeholder="Search name or email..." /></div><select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}><option value="all">All users</option><option value="active">Active users</option><option value="blocked">Blocked users</option></select><button onClick={() => setRefresh((v) => v + 1)}>Refresh</button></div>
+    <div className="table-toolbar"><div className="search-box"><input value={search} onChange={(e) => { setPage(1); setSearch(e.target.value); }} placeholder="Search username, email or user ID..." /></div><select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}><option value="all">All users</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option><option value="unknown">Activity Unknown</option></select><button onClick={() => setRefresh((v) => v + 1)}>Refresh</button></div>
     {loading ? <Loading /> : error ? <ErrorState error={error} reload={load} /> :
-      <><div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Registered</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.users.map((user) => <tr key={user._id}><td><div className="user-cell"><span>{user.username[0]?.toUpperCase()}</span><strong>{user.username}</strong></div></td><td>{user.email}</td><td>{new Date(user.createdAt).toLocaleDateString()}</td><td><em className={user.isBlocked ? 'blocked' : 'active'}>{user.isBlocked ? 'Blocked' : 'Active'}</em></td><td><button className={user.isBlocked ? 'secondary' : 'danger'} onClick={() => changeBlock(user, !user.isBlocked)}>{user.isBlocked ? 'Unblock' : 'Block'}</button></td></tr>)}</tbody></table>{data.users.length === 0 && <div className="empty-state">No users match this filter.</div>}</div>
+      <><div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Registered</th><th>Last active</th><th>Activity</th><th>Status</th><th>Actions</th></tr></thead><tbody>{data.users.map((user) => <tr key={user._id}><td><div className="user-cell"><span>{user.username[0]?.toUpperCase()}</span><strong>{user.username}</strong></div></td><td>{user.email}</td><td>{new Date(user.createdAt).toLocaleDateString()}</td><td>{user.lastActiveAt ? new Date(user.lastActiveAt).toLocaleString() : 'Activity Unknown'}</td><td>{user.activityStatus === 'inactive' ? `${user.daysInactive} days inactive` : user.activityStatus === 'unknown' ? 'Unknown' : 'Active'}</td><td><em className={user.isBlocked ? 'blocked' : 'active'}>{user.isBlocked ? 'Blocked' : 'Active'}</em></td><td><div className="table-actions"><button className={user.isBlocked ? 'secondary' : 'danger'} onClick={() => changeBlock(user, !user.isBlocked)}>{user.isBlocked ? 'Unblock' : 'Block'}</button><button className="delete-button" onClick={() => permanentDelete(user)}>Delete</button></div></td></tr>)}</tbody></table>{data.users.length === 0 && <div className="empty-state">No users match this filter.</div>}</div>
       <div className="pagination"><span>Page {data.pagination.page} of {Math.max(1, data.pagination.pages)}</span><div><button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button><button disabled={page >= data.pagination.pages} onClick={() => setPage((p) => p + 1)}>Next</button></div></div></>}
   </article>;
 }
@@ -353,7 +370,13 @@ function Settings({ admin }) {
   const [username, setUsername] = useState(admin.username || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [inactivityDays, setInactivityDays] = useState(30);
   const [message, setMessage] = useState('');
+  useEffect(() => {
+    api.request('GET', '/api/admin/settings')
+      .then((data) => setInactivityDays(data.inactivityDays || 30))
+      .catch(() => {});
+  }, []);
   async function saveProfile(event) {
     event.preventDefault(); setMessage('');
     try { await api.request('PATCH', '/api/admin/settings/profile', { username }); setMessage('Profile updated.'); } catch (err) { setMessage(err.message); }
@@ -362,7 +385,18 @@ function Settings({ admin }) {
     event.preventEvent?.(); event.preventDefault(); setMessage('');
     try { await api.request('PATCH', '/api/admin/settings/password', { currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setMessage('Password changed successfully.'); } catch (err) { setMessage(err.message); }
   }
-  return <div className="settings-grid"><article className="panel"><h3>Admin profile</h3><form onSubmit={saveProfile}><label>Username<input value={username} onChange={(e) => setUsername(e.target.value)} minLength={3} maxLength={24} /></label><button className="primary">Save profile</button></form></article><article className="panel"><h3>Change password</h3><form onSubmit={savePassword}><label>Current password<input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label><label>New password<input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={12} /></label><button className="primary">Update password</button></form></article><article className="panel about-panel"><h3>About</h3><p><strong>Salary Track Super Admin</strong></p><p>Standalone administrative desktop application.</p><p>Version 1.0.0</p>{message && <div className="inline-message">{message}</div>}</article></div>;
+  async function saveInactivity(event) {
+    event.preventDefault();
+    setMessage('');
+    try {
+      const data = await api.request('PATCH', '/api/admin/settings/activity-inactivity', { inactivityDays: Number(inactivityDays) });
+      setInactivityDays(data.inactivityDays);
+      setMessage('Activity inactivity threshold updated.');
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  return <div className="settings-grid"><article className="panel"><h3>Admin profile</h3><form onSubmit={saveProfile}><label>Username<input value={username} onChange={(e) => setUsername(e.target.value)} minLength={3} maxLength={24} /></label><button className="primary">Save profile</button></form></article><article className="panel"><h3>Change password</h3><form onSubmit={savePassword}><label>Current password<input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label><label>New password<input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={12} /></label><button className="primary">Update password</button></form></article><article className="panel"><h3>Inactive account threshold</h3><form onSubmit={saveInactivity}><label>Days without recorded activity<input type="number" value={inactivityDays} onChange={(e) => setInactivityDays(e.target.value)} min={1} max={3650} /></label><button className="primary">Save threshold</button></form></article><article className="panel about-panel"><h3>About</h3><p><strong>Salary Track Super Admin</strong></p><p>Standalone administrative desktop application.</p><p>Version 1.0.0</p>{message && <div className="inline-message">{message}</div>}</article></div>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

@@ -10,6 +10,10 @@ const Expense = require('../models/Expense');
 const AdditionalIncome = require('../models/AdditionalIncome');
 const Salary = require('../models/Salary');
 const SavingsTransaction = require('../models/SavingsTransaction');
+const ExpenseCategory = require('../models/ExpenseCategory');
+const SavingsGoal = require('../models/SavingsGoal');
+const Setting = require('../models/Setting');
+const SuperAdminSetting = require('../models/SuperAdminSetting');
 const AdminActivity = require('../models/AdminActivity');
 const AdminSetupLock = require('../models/AdminSetupLock');
 const validate = require('../middleware/validate');
@@ -271,10 +275,18 @@ router.use(requireSuperAdmin);
 router.get('/dashboard', asyncRoute(async (req, res) => {
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const [totalUsers, activeUsers, blockedUsers, newThisMonth, expenses, incomes, savings, salaries, recentUsers, recentActivity] = await Promise.all([
+  const adminSetting = await SuperAdminSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $setOnInsert: { key: 'global', inactivityDays: 30 } },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
+  const inactiveBefore = new Date(now.getTime() - (adminSetting.inactivityDays || 30) * 86400000);
+  const [totalUsers, activeUsers, inactiveUsers, blockedUsers, unknownUsers, newThisMonth, expenses, incomes, savings, salaries, recentUsers, recentActivity] = await Promise.all([
     User.countDocuments({ role: { $ne: 'SUPER_ADMIN' } }),
-    User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, isBlocked: { $ne: true } }),
+    User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, isBlocked: { $ne: true }, lastActiveAt: { $gte: inactiveBefore } }),
+    User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, isBlocked: { $ne: true }, lastActiveAt: { $lt: inactiveBefore } }),
     User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, isBlocked: true }),
+    User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, lastActiveAt: null }),
     User.countDocuments({ role: { $ne: 'SUPER_ADMIN' }, createdAt: { $gte: monthStart } }),
     Expense.countDocuments(),
     AdditionalIncome.countDocuments(),
@@ -299,7 +311,10 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
     stats: {
       totalUsers,
       activeUsers,
+      inactiveUsers,
       blockedUsers,
+      unknownUsers,
+      inactivityDays: adminSetting.inactivityDays || 30,
       newThisMonth,
       transactionCount: expenses + incomes + savings + salaries,
       monthlyRegistrations: counts.reduce((sum, count) => sum + count, 0),
@@ -320,28 +335,56 @@ router.get('/users', validate(z.object({
   body: z.object({}),
   query: z.object({
     search: z.string().trim().max(100).optional(),
-    status: z.enum(['all', 'active', 'blocked']).optional(),
+    status: z.enum(['all', 'active', 'inactive', 'blocked', 'unknown']).optional(),
     page: z.coerce.number().int().min(1).optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
   }),
   params: z.object({}),
 })), asyncRoute(async (req, res) => {
   const { search = '', status = 'all', page = 1, limit = 20 } = req.validated.query;
+  const adminSetting = await SuperAdminSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $setOnInsert: { key: 'global', inactivityDays: 30 } },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
+  const inactivityDays = adminSetting.inactivityDays || 30;
+  const inactiveBefore = new Date(Date.now() - inactivityDays * 24 * 60 * 60 * 1000);
   const filter = { role: { $ne: 'SUPER_ADMIN' } };
   if (search) {
     filter.$or = [
       { username: { $regex: search, $options: 'i' } },
       { email: { $regex: search, $options: 'i' } },
+      { _id: mongoose.isValidObjectId(search) ? new mongoose.Types.ObjectId(search) : null },
     ];
   }
-  if (status === 'active') filter.isBlocked = { $ne: true };
   if (status === 'blocked') filter.isBlocked = true;
+  if (status === 'active') {
+    filter.isBlocked = { $ne: true };
+    filter.lastActiveAt = { $gte: inactiveBefore };
+  }
+  if (status === 'inactive') {
+    filter.isBlocked = { $ne: true };
+    filter.lastActiveAt = { $lt: inactiveBefore };
+  }
+  if (status === 'unknown') filter.lastActiveAt = null;
 
-  const [users, total] = await Promise.all([
-    User.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit)
-      .select('_id username email isBlocked createdAt updatedAt').lean(),
+  const [allUsers, total] = await Promise.all([
+    User.find(filter).sort({ createdAt: -1 })
+      .select('_id username email isBlocked blockReason blockedAt lastActiveAt createdAt updatedAt').lean(),
     User.countDocuments(filter),
   ]);
+  const users = allUsers.slice((page - 1) * limit, page * limit).map((user) => {
+    if (!user.lastActiveAt) {
+      return { ...user, activityStatus: 'unknown', daysInactive: null };
+    }
+    const ageMs = Date.now() - new Date(user.lastActiveAt).getTime();
+    const daysInactive = Math.max(0, Math.floor(ageMs / 86400000));
+    return {
+      ...user,
+      activityStatus: user.isBlocked ? 'blocked' : (new Date(user.lastActiveAt) >= inactiveBefore ? 'active' : 'inactive'),
+      daysInactive,
+    };
+  });
   res.json({ users, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }));
 
@@ -351,7 +394,7 @@ router.get('/users/:id', validate(z.object({
   params: z.object({ id: z.string().length(24) }),
 })), asyncRoute(async (req, res) => {
   const user = await User.findOne({ _id: req.validated.params.id, role: { $ne: 'SUPER_ADMIN' } })
-    .select('_id username email isBlocked createdAt updatedAt salaryPeriod');
+    .select('_id username email isBlocked blockReason blockedAt lastActiveAt createdAt updatedAt salaryPeriod');
   if (!user) return res.status(404).json({ message: 'User not found.' });
   res.json({ user });
 }));
@@ -359,9 +402,18 @@ router.get('/users/:id', validate(z.object({
 async function setUserBlocked(req, res, blocked) {
   const id = req.params.id;
   if (!mongoose.isValidObjectId(id)) return res.status(400).json({ message: 'Invalid user identifier.' });
-  const user = await User.findOne({ _id: id, role: { $ne: 'SUPER_ADMIN' } }).select('_id email');
+  const user = await User.findOne({ _id: id, role: { $ne: 'SUPER_ADMIN' } }).select('_id email username');
   if (!user) return res.status(404).json({ message: 'User not found.' });
-  await User.updateOne({ _id: id }, { $set: { isBlocked: blocked } });
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+  await User.updateOne(
+    { _id: id },
+    {
+      $set: blocked
+        ? { isBlocked: true, blockReason: reason, blockedAt: new Date() }
+        : { isBlocked: false, blockReason: '', blockedAt: null },
+      ...(blocked ? { $inc: { userSessionVersion: 1 } } : {}),
+    },
+  );
   await recordActivity({
     adminId: req.adminId,
     adminEmail: req.admin.email,
@@ -372,8 +424,66 @@ async function setUserBlocked(req, res, blocked) {
   res.json({ message: blocked ? 'User has been blocked.' : 'User has been unblocked.' });
 }
 
-router.patch('/users/:id/block', asyncRoute((req, res) => setUserBlocked(req, res, true)));
-router.patch('/users/:id/unblock', asyncRoute((req, res) => setUserBlocked(req, res, false)));
+router.patch('/users/:id/block', validate(z.object({
+  body: z.object({ reason: z.string().trim().max(500).optional().default('') }),
+  query: z.object({}),
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+})), asyncRoute((req, res) => setUserBlocked(req, res, true)));
+router.patch('/users/:id/unblock', validate(z.object({
+  body: z.object({ reason: z.string().trim().max(500).optional().default('') }),
+  query: z.object({}),
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+})), asyncRoute((req, res) => setUserBlocked(req, res, false)));
+
+router.post('/users/:id/permanent-delete', validate(z.object({
+  body: z.object({
+    adminPassword: z.string().min(1).max(72),
+    confirmation: z.literal('DELETE USER'),
+  }),
+  query: z.object({}),
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+})), asyncRoute(async (req, res) => {
+  const { adminPassword, confirmation } = req.validated.body;
+  if (confirmation !== 'DELETE USER') return res.status(400).json({ message: 'Deletion confirmation phrase did not match.' });
+
+  const admin = await User.findById(req.adminId).select('+passwordHash');
+  if (!admin || !(await bcrypt.compare(adminPassword, admin.passwordHash))) {
+    return res.status(401).json({ message: 'Super Admin password could not be verified.' });
+  }
+
+  const userId = req.validated.params.id;
+  const user = await User.findOne({ _id: userId, role: { $ne: 'SUPER_ADMIN' } }).select('_id username email');
+  if (!user) return res.status(404).json({ message: 'User not found.' });
+
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await Promise.all([
+        Expense.deleteMany({ userId }, { session }),
+        AdditionalIncome.deleteMany({ userId }, { session }),
+        Salary.deleteMany({ userId }, { session }),
+        SavingsGoal.deleteMany({ userId }, { session }),
+        SavingsTransaction.deleteMany({ userId }, { session }),
+        Setting.deleteMany({ userId }, { session }),
+        ExpenseCategory.deleteMany({ userId }, { session }),
+        User.deleteOne({ _id: userId, role: { $ne: 'SUPER_ADMIN' } }, { session }),
+      ]);
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  await recordActivity({
+    adminId: req.adminId,
+    adminEmail: req.admin.email,
+    action: 'USER_PERMANENT_DELETED',
+    targetUserId: user._id,
+    result: 'SUCCESS',
+    details: `Permanently deleted user ${user.username}`,
+  });
+
+  return res.json({ message: 'The user account and associated financial data were permanently deleted.' });
+}));
 
 router.get('/analytics', asyncRoute(async (req, res) => {
   const now = new Date();
@@ -430,10 +540,37 @@ router.get('/activity-logs', validate(z.object({
 }));
 
 router.get('/settings', asyncRoute(async (req, res) => {
+  const adminSetting = await SuperAdminSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $setOnInsert: { key: 'global', inactivityDays: 30 } },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
   res.json({
     admin: { id: req.admin._id, email: req.admin.email, username: req.admin.username, role: req.admin.role },
     application: { version: process.env.npm_package_version || '1.0.0', name: 'Salary Track Super Admin' },
+    inactivityDays: adminSetting.inactivityDays || 30,
   });
+}));
+
+router.patch('/settings/activity-inactivity', validate(z.object({
+  body: z.object({ inactivityDays: z.coerce.number().int().min(1).max(3650) }),
+  query: z.object({}),
+  params: z.object({}),
+})), asyncRoute(async (req, res) => {
+  const inactivityDays = req.validated.body.inactivityDays;
+  await SuperAdminSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { inactivityDays } },
+    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  );
+  await recordActivity({
+    adminId: req.adminId,
+    adminEmail: req.admin.email,
+    action: 'SYSTEM_SETTINGS_CHANGED',
+    result: 'SUCCESS',
+    details: `Inactive threshold changed to ${inactivityDays} days`,
+  });
+  res.json({ inactivityDays });
 }));
 
 router.patch('/settings/profile', validate(z.object({

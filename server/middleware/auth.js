@@ -33,14 +33,19 @@ async function requireAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(extracted.token, process.env.JWT_SECRET);
-    const user = await User.findById(payload.sub).select('_id isBlocked role');
+    const user = await User.findById(payload.sub).select('_id isBlocked role userSessionVersion lastActiveAt');
     if (!user) {
       if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
       return res.status(401).json({ message: 'Your account is no longer available. Please log in again.' });
     }
     if (user.isBlocked) {
       if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
-      return res.status(403).json({ message: 'This account has been blocked. Contact support.' });
+      return res.status(403).json({ message: 'Your account is temporarily unavailable. Please contact support.' });
+    }
+    if (payload.userSessionVersion !== undefined
+      && payload.userSessionVersion !== (user.userSessionVersion || 0)) {
+      if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
+      return res.status(401).json({ message: 'Your session has expired. Please log in again.' });
     }
     if (user.role === 'SUPER_ADMIN') {
       if (extracted.source === 'cookie') res.clearCookie('finance_token', cookieOptions());
@@ -48,6 +53,13 @@ async function requireAuth(req, res, next) {
     }
     req.userId = payload.sub;
     req.authSource = extracted.source; // available to routes if needed
+    const throttleMs = 5 * 60 * 1000;
+    if (!user.lastActiveAt || Date.now() - new Date(user.lastActiveAt).getTime() >= throttleMs) {
+      void User.updateOne(
+        { _id: user._id, $or: [{ lastActiveAt: null }, { lastActiveAt: { $lt: new Date(Date.now() - throttleMs) } }] },
+        { $set: { lastActiveAt: new Date() } },
+      ).catch(() => {});
+    }
     next();
   } catch {
     // Only clear the cookie when that is what was used; leave bearer tokens

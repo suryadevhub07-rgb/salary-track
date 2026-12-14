@@ -26,6 +26,8 @@ const adminActivitySchema = new mongoose.Schema(
         'ADMIN_RECOVERY_VERIFIED',
         'ADMIN_RECOVERY_RESET',
         'ADMIN_RECOVERY_LOCKOUT',
+        'USER_PERMANENT_DELETED',
+        'SYSTEM_SETTINGS_CHANGED',
         'UNAUTHORIZED_ACCESS',
       ],
       index: true,

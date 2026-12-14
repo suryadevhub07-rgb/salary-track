@@ -61,12 +61,16 @@ function publicUser(user) {
  *
  * Both consumers share the same token format and secret.
  */
-function createSessionToken(userId) {
-  return jwt.sign({ sub: userId.toString() }, process.env.JWT_SECRET, { expiresIn: '7d' });
+function createSessionToken(user) {
+  return jwt.sign(
+    { sub: user._id.toString(), userSessionVersion: user.userSessionVersion || 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: '7d' },
+  );
 }
 
-function setSessionCookie(res, userId) {
-  const token = createSessionToken(userId);
+function setSessionCookie(res, user) {
+  const token = createSessionToken(user);
   res.cookie('finance_token', token, { ...cookieOptions(), maxAge: 7 * 24 * 60 * 60 * 1000 });
   return token;
 }
@@ -107,18 +111,19 @@ router.post(
     const identifier = username.toLowerCase();
     const user = await User.findOne({
       $or: [{ username: identifier }, { email: identifier }],
-    }).select('+passwordHash');
+    }).select('+passwordHash +userSessionVersion');
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ message: 'The username or password is incorrect.' });
     }
     if (user.isBlocked) {
-      return res.status(403).json({ message: 'This account has been blocked. Contact support.' });
+      return res.status(403).json({ message: 'Your account is temporarily unavailable. Please contact support.' });
     }
     if (user.role === 'SUPER_ADMIN') {
       return res.status(403).json({ message: 'Super Admin accounts must use the administration application.' });
     }
 
-    const token = setSessionCookie(res, user._id);
+    await User.updateOne({ _id: user._id }, { $set: { lastActiveAt: new Date() } });
+    const token = setSessionCookie(res, user);
     // token is included in the body so Capacitor mobile clients can store it
     // in secure device storage and send it as an Authorization: Bearer header.
     // Web browsers and Electron use the httpOnly cookie set above and can

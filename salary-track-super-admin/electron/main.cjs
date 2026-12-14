@@ -6,10 +6,11 @@ const path = require('node:path');
 const APP_ID = 'com.salarytrack.superadmin';
 const rawApiUrl = (process.env.SALARY_TRACK_API_URL || 'https://salary-track-api.onrender.com').replace(/\/+$/, '');
 const API_URL = rawApiUrl.replace(/\/api$/i, '');
-const ALLOWED_ADMIN_PATH = /^\/api\/admin\/(?:setup\/(?:status|initialize)|auth\/(?:login|logout|me|recovery\/(?:verify|reset))|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password))?)(?:\?.*)?$/i;
+const ALLOWED_ADMIN_PATH = /^\/api\/admin\/(?:setup\/(?:status|initialize)|auth\/(?:login|logout|me|recovery\/(?:verify|reset))|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock|permanent-delete))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password|activity-inactivity))?)(?:\?.*)?$/i;
 const isDev = process.argv.includes('--dev');
 let mainWindow;
 let adminToken = null;
+const APP_ICON = path.join(__dirname, '..', 'assets', 'icons', 'salary-track-super-admin.ico');
 
 function safeFileLog(message) {
   try {
@@ -58,7 +59,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 720,
     title: 'Salary Track Super Admin',
-    icon: path.join(__dirname, '..', '..', 'desktop', 'salary-track.ico'),
+    icon: APP_ICON,
     backgroundColor: '#f5f7fb',
     autoHideMenuBar: true,
     webPreferences: {

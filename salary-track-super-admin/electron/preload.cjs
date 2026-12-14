@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PATCH']);
-const ALLOWED_PATHS = /^\/api\/admin\/(?:setup\/(?:status|initialize)|auth\/(?:login|logout|me|recovery\/(?:verify|reset))|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password))?)(?:\?.*)?$/i;
+const ALLOWED_PATHS = /^\/api\/admin\/(?:setup\/(?:status|initialize)|auth\/(?:login|logout|me|recovery\/(?:verify|reset))|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock|permanent-delete))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password|activity-inactivity))?)(?:\?.*)?$/i;
 
 contextBridge.exposeInMainWorld('salaryAdmin', {
   request: async (method, path, body) => {
