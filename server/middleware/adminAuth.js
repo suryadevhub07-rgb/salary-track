@@ -18,16 +18,16 @@ function extractAdminToken(req) {
   if (authorization?.startsWith('Bearer ')) {
     return authorization.slice(7).trim();
   }
-
-  async function recordUnauthorized(req, details) {
-    await AdminActivity.create({
-      adminEmail: '',
-      action: 'UNAUTHORIZED_ACCESS',
-      result: 'DENIED',
-      details,
-    }).catch(() => {});
-  }
   return req.cookies?.[ADMIN_COOKIE] || null;
+}
+
+async function recordUnauthorized(req, details) {
+  await AdminActivity.create({
+    adminEmail: '',
+    action: 'UNAUTHORIZED_ACCESS',
+    result: 'DENIED',
+    details,
+  }).catch(() => {});
 }
 
 async function requireSuperAdmin(req, res, next) {
