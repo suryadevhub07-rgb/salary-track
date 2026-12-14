@@ -445,6 +445,7 @@ const permanentDeleteSchema = z.object({
 });
 
 async function permanentlyDeleteUser(req, res) {
+  console.log(`Admin permanent-delete route received: method=${req.method}`);
   const { adminPassword, confirmation } = req.validated.body;
   if (confirmation !== 'DELETE USER') return res.status(400).json({ message: 'Deletion confirmation phrase did not match.' });
 
@@ -501,6 +502,7 @@ async function permanentlyDeleteUser(req, res) {
     await session.endSession();
   }
 
+  console.log(`Admin permanent-delete transaction result: ${JSON.stringify(deletionSummary)}`);
   return res.json({
     message: 'The user account and associated financial data were permanently deleted.',
     deletionSummary,
@@ -508,7 +510,6 @@ async function permanentlyDeleteUser(req, res) {
 }
 
 router.delete('/users/:id', validate(permanentDeleteSchema), asyncRoute(permanentlyDeleteUser));
-router.post('/users/:id/permanent-delete', validate(permanentDeleteSchema), asyncRoute(permanentlyDeleteUser));
 
 router.get('/analytics', asyncRoute(async (req, res) => {
   const now = new Date();

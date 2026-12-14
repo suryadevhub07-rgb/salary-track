@@ -58,6 +58,9 @@ async function requireSuperAdmin(req, res, next) {
     }
     req.admin = admin;
     req.adminId = admin._id;
+    if (req.method === 'DELETE' && req.path.startsWith('/users/')) {
+      console.log('Super Admin DELETE authorization: SUCCESS');
+    }
     next();
   } catch {
     res.clearCookie(ADMIN_COOKIE, adminCookieOptions());

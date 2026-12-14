@@ -89,6 +89,11 @@ ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('admin-api-request', async (_event, request) => {
   const method = String(request.method || 'GET').toUpperCase();
   const pathValue = String(request.path || '');
+  const crypto = require('node:crypto');
+  const routeFingerprint = pathValue.includes('/users/')
+    ? crypto.createHash('sha256').update(pathValue).digest('hex').slice(0, 8)
+    : '-';
+  safeFileLog(`IPC delete diagnostic: method=${method} routeFingerprint=${routeFingerprint}`);
   if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method) || !ALLOWED_ADMIN_PATH.test(pathValue)) {
     return { ok: false, status: 400, message: 'Invalid admin API request.' };
   }
@@ -110,6 +115,7 @@ ipcMain.handle('admin-api-request', async (_event, request) => {
   }
 
   try {
+    safeFileLog(`HTTP delete diagnostic: method=${method} url=${API_URL}/api/admin/users/[selected-user]`);
     const response = await fetch(`${API_URL}${pathValue}`, {
       method,
       headers,

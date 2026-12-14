@@ -304,6 +304,11 @@ function Users() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletePhrase, setDeletePhrase] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
   async function load() {
     setLoading(true); setError('');
     try { setData(await api.request('GET', `/api/admin/users?search=${encodeURIComponent(search)}&status=${status}&page=${page}&limit=20`)); }
@@ -319,23 +324,56 @@ function Users() {
     } catch (err) { alert(err.message); }
   }
   async function permanentDelete(user) {
-    const warning = `PERMANENTLY DELETE ${user.username} (${user._id})?\nThis removes the account and all associated financial records.`;
-    if (!confirm(warning)) return;
-    const confirmation = prompt('Type DELETE USER to confirm permanent deletion:', '');
-    if (confirmation !== 'DELETE USER') return;
-    const adminPassword = prompt('Re-enter your Super Admin password:', '');
-    if (!adminPassword) return;
-    try {
-      await api.request('DELETE', `/api/admin/users/${user._id}`, { adminPassword, confirmation });
-      setRefresh((v) => v + 1);
-    } catch (err) { alert(err.message); }
+    setDeleteTarget(user);
+    setDeletePassword('');
+    setDeletePhrase('');
+    setDeleteError('');
   }
-  return <article className="panel users-panel">
+  async function confirmPermanentDelete(event) {
+    event.preventDefault();
+    if (!deleteTarget) return;
+    if (deletePhrase !== 'DELETE USER') {
+      setDeleteError('Type DELETE USER exactly to confirm.');
+      return;
+    }
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await api.request('DELETE', `/api/admin/users/${deleteTarget._id}`, {
+        adminPassword: deletePassword,
+        confirmation: deletePhrase,
+      });
+      setDeleteTarget(null);
+      setRefresh((v) => v + 1);
+    } catch (err) {
+      setDeleteError(err.message || 'Permanent deletion failed.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+  return <><article className="panel users-panel">
     <div className="table-toolbar"><div className="search-box"><input value={search} onChange={(e) => { setPage(1); setSearch(e.target.value); }} placeholder="Search username, email or user ID..." /></div><select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}><option value="all">All users</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option><option value="unknown">Activity Unknown</option></select><button onClick={() => setRefresh((v) => v + 1)}>Refresh</button></div>
     {loading ? <Loading /> : error ? <ErrorState error={error} reload={load} /> :
       <><div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Registered</th><th>Last active</th><th>Activity</th><th>Status</th><th>Actions</th></tr></thead><tbody>{data.users.map((user) => <tr key={user._id}><td><div className="user-cell"><span>{user.username[0]?.toUpperCase()}</span><strong>{user.username}</strong></div></td><td>{user.email}</td><td>{new Date(user.createdAt).toLocaleDateString()}</td><td>{user.lastActiveAt ? new Date(user.lastActiveAt).toLocaleString() : 'Activity Unknown'}</td><td>{user.activityStatus === 'inactive' ? `${user.daysInactive} days inactive` : user.activityStatus === 'unknown' ? 'Unknown' : 'Active'}</td><td><em className={user.isBlocked ? 'blocked' : 'active'}>{user.isBlocked ? 'Blocked' : 'Active'}</em></td><td><div className="table-actions"><button className={user.isBlocked ? 'secondary' : 'danger'} onClick={() => changeBlock(user, !user.isBlocked)}>{user.isBlocked ? 'Unblock' : 'Block'}</button><button className="delete-button" onClick={() => permanentDelete(user)}>Delete</button></div></td></tr>)}</tbody></table>{data.users.length === 0 && <div className="empty-state">No users match this filter.</div>}</div>
       <div className="pagination"><span>Page {data.pagination.page} of {Math.max(1, data.pagination.pages)}</span><div><button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button><button disabled={page >= data.pagination.pages} onClick={() => setPage((p) => p + 1)}>Next</button></div></div></>}
-  </article>;
+  </article>
+  {deleteTarget && <div className="modal-backdrop" role="presentation">
+    <form className="delete-modal" onSubmit={confirmPermanentDelete}>
+      <div className="danger-mark">!</div>
+      <span className="eyebrow">PERMANENT ACTION</span>
+      <h2>Delete user permanently</h2>
+      <p><strong>{deleteTarget.username}</strong><br /><code>{deleteTarget._id}</code></p>
+      <p className="delete-warning">This permanently removes the account and all associated salary, expense, income, savings and settings records. This cannot be undone.</p>
+      {deleteError && <div className="alert">{deleteError}</div>}
+      <label>Super Admin password<input type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} required maxLength={72} /></label>
+      <label>Type DELETE USER exactly<input value={deletePhrase} onChange={(e) => setDeletePhrase(e.target.value)} required /></label>
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</button>
+        <button type="submit" className="delete-confirm" disabled={deleting || deletePhrase !== 'DELETE USER' || !deletePassword}>{deleting ? 'Deleting...' : 'Permanently Delete'}</button>
+      </div>
+    </form>
+  </div>}
+  </>;
 }
 
 function Analytics() {
