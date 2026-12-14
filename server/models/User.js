@@ -18,6 +18,12 @@ const userSchema = new mongoose.Schema(
       maxlength: 254,
     },
     passwordHash: { type: String, required: true, select: false },
+    recoveryNumberHash: { type: String, select: false, default: null },
+    recoveryFailedAttempts: { type: Number, default: 0, min: 0, select: false },
+    recoveryLockedUntil: { type: Date, default: null, select: false },
+    adminSessionVersion: { type: Number, default: 0, min: 0, select: false },
+    recoveryResetChallengeHash: { type: String, default: null, select: false },
+    recoveryResetChallengeExpires: { type: Date, default: null, select: false },
     role: {
       type: String,
       enum: ['USER', 'SUPER_ADMIN'],

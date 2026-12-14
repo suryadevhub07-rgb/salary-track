@@ -6,7 +6,7 @@ const path = require('node:path');
 const APP_ID = 'com.salarytrack.superadmin';
 const rawApiUrl = (process.env.SALARY_TRACK_API_URL || 'https://salary-track-api.onrender.com').replace(/\/+$/, '');
 const API_URL = rawApiUrl.replace(/\/api$/i, '');
-const ALLOWED_ADMIN_PATH = /^\/api\/admin\/(?:auth\/(?:login|logout|me)|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password))?)(?:\?.*)?$/i;
+const ALLOWED_ADMIN_PATH = /^\/api\/admin\/(?:setup\/(?:status|initialize)|auth\/(?:login|logout|me|recovery\/(?:verify|reset))|dashboard|users(?:\/[a-f0-9]{24})?(?:\/(?:block|unblock))?|analytics|monitoring|activity-logs|settings(?:\/(?:profile|password))?)(?:\?.*)?$/i;
 const isDev = process.argv.includes('--dev');
 let mainWindow;
 let adminToken = null;

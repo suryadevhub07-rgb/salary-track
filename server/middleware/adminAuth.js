@@ -44,11 +44,17 @@ async function requireSuperAdmin(req, res, next) {
       void recordUnauthorized(req, 'Invalid admin token type');
       return res.status(403).json({ message: 'Super Admin access is required.' });
     }
-    const admin = await User.findById(payload.sub).select('+passwordHash');
+    const admin = await User.findById(payload.sub).select('+passwordHash +adminSessionVersion');
     if (!admin || admin.role !== 'SUPER_ADMIN' || admin.isBlocked) {
       res.clearCookie(ADMIN_COOKIE, adminCookieOptions());
       void recordUnauthorized(req, 'Admin account unavailable or blocked');
       return res.status(401).json({ message: 'Your admin session is no longer valid.' });
+    }
+    if (payload.adminSessionVersion !== undefined
+      && payload.adminSessionVersion !== (admin.adminSessionVersion || 0)) {
+      res.clearCookie(ADMIN_COOKIE, adminCookieOptions());
+      void recordUnauthorized(req, 'Admin session revoked');
+      return res.status(401).json({ message: 'Your admin session has been revoked.' });
     }
     req.admin = admin;
     req.adminId = admin._id;

@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
@@ -10,6 +11,7 @@ const AdditionalIncome = require('../models/AdditionalIncome');
 const Salary = require('../models/Salary');
 const SavingsTransaction = require('../models/SavingsTransaction');
 const AdminActivity = require('../models/AdminActivity');
+const AdminSetupLock = require('../models/AdminSetupLock');
 const validate = require('../middleware/validate');
 const asyncRoute = require('../utils/asyncRoute');
 const { requireSuperAdmin, adminCookieOptions, ADMIN_COOKIE } = require('../middleware/adminAuth');
@@ -22,44 +24,236 @@ const adminLoginLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: 'Too many login attempts. Please try again in 15 minutes.' },
 });
+const recoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many recovery attempts. Please try again later.' },
+});
+
+const dummyRecoveryHashPromise = bcrypt.hash('unrecoverable-dummy-value', 12);
+const strongPassword = (value) => value.length >= 12
+  && /[a-z]/.test(value)
+  && /[A-Z]/.test(value)
+  && /\d/.test(value)
+  && /[^A-Za-z0-9]/.test(value);
 
 async function recordActivity({ adminId = null, adminEmail = '', action, targetUserId = null, result, details = '' }) {
   await AdminActivity.create({ adminId, adminEmail, action, targetUserId, result, details });
 }
 
 const emailSchema = z.object({
-  body: z.object({ email: z.email().max(254), password: z.string().min(1).max(72) }),
+  body: z.object({
+    username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_]+$/).optional(),
+    email: z.email().max(254).optional(),
+    password: z.string().min(1).max(72),
+  }).refine((value) => Boolean(value.username || value.email), { message: 'Admin username is required.' }),
   query: z.object({}),
   params: z.object({}),
 });
 
 router.post('/auth/login', adminLoginLimiter, validate(emailSchema), asyncRoute(async (req, res) => {
-  const { email, password } = req.validated.body;
-  const normalizedEmail = email.toLowerCase();
-  const admin = await User.findOne({ email: normalizedEmail }).select('+passwordHash');
+  const { username, email, password } = req.validated.body;
+  const identifier = (username || email || '').trim().toLowerCase();
+  const admin = await User.findOne({
+    role: 'SUPER_ADMIN',
+    $or: [{ username: identifier }, { email: identifier }],
+  }).select('+passwordHash +adminSessionVersion');
 
   if (!admin || admin.role !== 'SUPER_ADMIN' || !(await bcrypt.compare(password, admin.passwordHash))) {
     await recordActivity({
-      adminEmail: normalizedEmail,
+      adminEmail: admin?.email || '',
       action: 'ADMIN_LOGIN_FAILED',
       result: 'FAILED',
       details: 'Invalid Super Admin credentials',
     }).catch(() => {});
-    return res.status(401).json({ message: 'The admin email or password is incorrect.' });
+    return res.status(401).json({ message: 'The admin username or password is incorrect.' });
   }
   if (admin.isBlocked) {
-    await recordActivity({ adminId: admin._id, adminEmail: normalizedEmail, action: 'ADMIN_LOGIN_FAILED', result: 'DENIED', details: 'Admin account blocked' });
+    await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_LOGIN_FAILED', result: 'DENIED', details: 'Admin account blocked' });
     return res.status(403).json({ message: 'This admin account is blocked.' });
   }
 
   const secret = process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET;
-  const token = jwt.sign({ sub: admin._id.toString(), type: 'SUPER_ADMIN' }, secret, { expiresIn: '8h' });
+  const sessionVersion = admin.adminSessionVersion || 0;
+  const token = jwt.sign(
+    { sub: admin._id.toString(), type: 'SUPER_ADMIN', adminSessionVersion: sessionVersion },
+    secret,
+    { expiresIn: '8h' },
+  );
   res.cookie(ADMIN_COOKIE, token, { ...adminCookieOptions(), maxAge: 8 * 60 * 60 * 1000 });
-  await recordActivity({ adminId: admin._id, adminEmail: normalizedEmail, action: 'ADMIN_LOGIN_SUCCESS', result: 'SUCCESS' });
+  await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_LOGIN_SUCCESS', result: 'SUCCESS' });
   return res.json({
     admin: { id: admin._id, email: admin.email, username: admin.username, role: admin.role },
     token,
   });
+}));
+
+router.get('/setup/status', asyncRoute(async (_req, res) => {
+  const admin = await User.exists({ role: 'SUPER_ADMIN' });
+  res.json({ setupRequired: !admin });
+}));
+
+router.post('/setup/initialize', adminLoginLimiter, validate(z.object({
+  body: z.object({
+    username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_]+$/),
+    password: z.string().min(12).max(72),
+    confirmPassword: z.string().min(12).max(72),
+    recoveryNumber: z.string().trim().regex(/^\d{12,64}$/),
+    confirmRecoveryNumber: z.string().trim().regex(/^\d{12,64}$/),
+  }),
+  query: z.object({}),
+  params: z.object({}),
+})), asyncRoute(async (req, res) => {
+  const { username, password, confirmPassword, recoveryNumber, confirmRecoveryNumber } = req.validated.body;
+  if (password !== confirmPassword) return res.status(400).json({ message: 'Passwords do not match.' });
+  if (!strongPassword(password)) {
+    return res.status(400).json({ message: 'Password must include 12 characters with uppercase, lowercase, number and symbol.' });
+  }
+  if (recoveryNumber !== confirmRecoveryNumber) return res.status(400).json({ message: 'Recovery numbers do not match.' });
+
+  if (await User.exists({ role: 'SUPER_ADMIN' })) {
+    await recordActivity({ action: 'ADMIN_SETUP_REJECTED', result: 'DENIED', details: 'A Super Admin account already exists' }).catch(() => {});
+    return res.status(409).json({ message: 'Super Admin setup has already been completed.' });
+  }
+
+  const owner = crypto.randomBytes(16).toString('hex');
+  let lock;
+  try {
+    lock = await AdminSetupLock.create({ _id: 'salary-track-super-admin-setup', owner });
+  } catch (error) {
+    if (error.code === 11000) {
+      await recordActivity({ action: 'ADMIN_SETUP_REJECTED', result: 'DENIED', details: 'Concurrent setup attempt' }).catch(() => {});
+      return res.status(409).json({ message: 'Super Admin setup is already in progress.' });
+    }
+    throw error;
+  }
+
+  try {
+    const existingUsername = await User.findOne({ username: username.toLowerCase() }).select('_id');
+    if (existingUsername) return res.status(409).json({ message: 'That username is already in use.' });
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const recoveryNumberHash = await bcrypt.hash(recoveryNumber, 12);
+    const email = `${username.toLowerCase()}@super-admin.local`;
+
+    const admin = await User.create({
+      username: username.toLowerCase(),
+      email,
+      passwordHash,
+      recoveryNumberHash,
+      role: 'SUPER_ADMIN',
+      isBlocked: false,
+      adminSessionVersion: 0,
+    });
+    await recordActivity({
+      adminId: admin._id,
+      adminEmail: admin.email,
+      action: 'ADMIN_SETUP_CREATED',
+      result: 'SUCCESS',
+      details: 'First Super Admin account created',
+    });
+    await AdminSetupLock.deleteOne({ _id: lock._id, owner });
+    return res.status(201).json({
+      message: 'Super Admin account created successfully.',
+      setupRequired: false,
+    });
+  } catch (error) {
+    await AdminSetupLock.deleteOne({ _id: lock._id, owner });
+    if (error.code === 11000) return res.status(409).json({ message: 'That username is already in use.' });
+    throw error;
+  }
+}));
+
+router.post('/auth/recovery/verify', recoveryLimiter, validate(z.object({
+  body: z.object({ recoveryNumber: z.string().trim().regex(/^\d{12,64}$/) }),
+  query: z.object({}),
+  params: z.object({}),
+})), asyncRoute(async (req, res) => {
+  const recoveryNumber = req.validated.body.recoveryNumber;
+  const admin = await User.findOne({ role: 'SUPER_ADMIN' })
+    .select('+recoveryNumberHash +recoveryFailedAttempts +recoveryLockedUntil +recoveryResetChallengeHash +recoveryResetChallengeExpires');
+
+  if (admin?.recoveryLockedUntil && admin.recoveryLockedUntil > new Date()) {
+    await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_RECOVERY_LOCKOUT', result: 'DENIED', details: 'Recovery attempts temporarily locked' }).catch(() => {});
+    return res.status(429).json({ message: 'Recovery is temporarily unavailable. Please try again later.' });
+  }
+
+  const hash = admin?.recoveryNumberHash || await dummyRecoveryHashPromise;
+  const matched = await bcrypt.compare(recoveryNumber, hash);
+  if (!matched || !admin) {
+    if (admin) {
+      const failedAttempts = (admin.recoveryFailedAttempts || 0) + 1;
+      const update = { recoveryFailedAttempts: failedAttempts };
+      if (failedAttempts >= 5) {
+        update.recoveryLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+        await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_RECOVERY_LOCKOUT', result: 'DENIED', details: 'Recovery failed-attempt lockout started' }).catch(() => {});
+      } else {
+        await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_RECOVERY_FAILED', result: 'FAILED', details: 'Invalid recovery number' }).catch(() => {});
+      }
+      await User.updateOne({ _id: admin._id }, { $set: update });
+    }
+    return res.status(401).json({ message: 'The recovery details could not be verified.' });
+  }
+
+  const challenge = crypto.randomBytes(32).toString('hex');
+  const challengeHash = crypto.createHash('sha256').update(challenge).digest('hex');
+  await User.updateOne({ _id: admin._id }, {
+    $set: {
+      recoveryFailedAttempts: 0,
+      recoveryLockedUntil: null,
+      recoveryResetChallengeHash: challengeHash,
+      recoveryResetChallengeExpires: new Date(Date.now() + 10 * 60 * 1000),
+    },
+  });
+  await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_RECOVERY_VERIFIED', result: 'SUCCESS' }).catch(() => {});
+  return res.json({ challenge, expiresInSeconds: 600 });
+}));
+
+router.post('/auth/recovery/reset', recoveryLimiter, validate(z.object({
+  body: z.object({
+    challenge: z.string().length(64).regex(/^[a-f0-9]+$/),
+    username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_]+$/),
+    password: z.string().min(12).max(72),
+    confirmPassword: z.string().min(12).max(72),
+  }),
+  query: z.object({}),
+  params: z.object({}),
+})), asyncRoute(async (req, res) => {
+  const { challenge, username, password, confirmPassword } = req.validated.body;
+  if (password !== confirmPassword) return res.status(400).json({ message: 'Passwords do not match.' });
+  if (!strongPassword(password)) {
+    return res.status(400).json({ message: 'Password must include 12 characters with uppercase, lowercase, number and symbol.' });
+  }
+
+  const challengeHash = crypto.createHash('sha256').update(challenge).digest('hex');
+  const admin = await User.findOne({
+    role: 'SUPER_ADMIN',
+    recoveryResetChallengeHash: challengeHash,
+    recoveryResetChallengeExpires: { $gt: new Date() },
+  }).select('+recoveryResetChallengeHash +recoveryResetChallengeExpires');
+
+  if (!admin) return res.status(401).json({ message: 'The recovery session is invalid or has expired.' });
+
+  const existing = await User.findOne({ username: username.toLowerCase(), _id: { $ne: admin._id } }).select('_id');
+  if (existing) return res.status(409).json({ message: 'That username is already in use.' });
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  await User.updateOne({ _id: admin._id }, {
+    $set: {
+      username: username.toLowerCase(),
+      email: `${username.toLowerCase()}@super-admin.local`,
+      passwordHash,
+      recoveryResetChallengeHash: null,
+      recoveryResetChallengeExpires: null,
+      recoveryFailedAttempts: 0,
+      recoveryLockedUntil: null,
+    },
+    $inc: { adminSessionVersion: 1 },
+  });
+  await recordActivity({ adminId: admin._id, adminEmail: admin.email, action: 'ADMIN_RECOVERY_RESET', result: 'SUCCESS', details: 'Admin username and password recovered' });
+  return res.json({ message: 'Admin credentials have been reset successfully.' });
 }));
 
 router.post('/auth/logout', requireSuperAdmin, asyncRoute(async (req, res) => {

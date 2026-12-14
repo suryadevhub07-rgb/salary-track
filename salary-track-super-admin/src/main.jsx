@@ -11,13 +11,25 @@ const api = window.salaryAdmin;
 function App() {
   const [admin, setAdmin] = useState(null);
   const [checking, setChecking] = useState(true);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [authScreen, setAuthScreen] = useState('login');
   const [section, setSection] = useState('Dashboard');
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
-    api.request('GET', '/api/admin/auth/me')
-      .then((data) => setAdmin(data.admin))
-      .catch(() => setAdmin(null))
+    api.request('GET', '/api/admin/setup/status')
+      .then(async (status) => {
+        setSetupRequired(status.setupRequired);
+        if (!status.setupRequired) {
+          try {
+            const data = await api.request('GET', '/api/admin/auth/me');
+            setAdmin(data.admin);
+          } catch {
+            setAdmin(null);
+          }
+        }
+      })
+      .catch(() => setSetupRequired(true))
       .finally(() => setChecking(false));
   }, []);
 
@@ -26,7 +38,11 @@ function App() {
   }, [dark]);
 
   if (checking) return <div className="startup"><span className="spinner" /><strong>Checking secure session...</strong></div>;
-  if (!admin) return <Login onLogin={setAdmin} />;
+  if (setupRequired) return <Setup onComplete={() => { setSetupRequired(false); setAuthScreen('login'); }} />;
+  if (!admin) {
+    if (authScreen === 'recovery') return <Recovery onBack={() => setAuthScreen('login')} />;
+    return <Login onLogin={setAdmin} onForgot={() => setAuthScreen('recovery')} />;
+  }
 
   return (
     <div className="app-shell">
@@ -63,11 +79,11 @@ function App() {
   );
 }
 
-function Login({ onLogin }) {
-  const [email, setEmail] = useState(localStorage.getItem('salary-admin-email') || '');
+function Login({ onLogin, onForgot }) {
+  const [username, setUsername] = useState(localStorage.getItem('salary-admin-username') || '');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const [remember, setRemember] = useState(Boolean(email));
+  const [remember, setRemember] = useState(Boolean(username));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -76,9 +92,9 @@ function Login({ onLogin }) {
     setLoading(true);
     setError('');
     try {
-      const data = await api.request('POST', '/api/admin/auth/login', { email, password });
-      if (remember) localStorage.setItem('salary-admin-email', email);
-      else localStorage.removeItem('salary-admin-email');
+      const data = await api.request('POST', '/api/admin/auth/login', { username, password });
+      if (remember) localStorage.setItem('salary-admin-username', username);
+      else localStorage.removeItem('salary-admin-username');
       onLogin(data.admin);
     } catch (err) {
       setError(err.message || 'Unable to sign in.');
@@ -93,11 +109,145 @@ function Login({ onLogin }) {
       <section className="login-panel"><form onSubmit={submit}>
         <span className="eyebrow">AUTHORIZED ACCESS ONLY</span><h1>Welcome back</h1><p className="muted">Sign in with your Super Admin account.</p>
         {error && <div className="alert">{error}</div>}
-        <label>Email address<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="admin@example.com" /></label>
+        <label>Admin username<input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required minLength={3} maxLength={24} placeholder="Enter username" /></label>
         <label>Password<div className="password-row"><input type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required maxLength={72} /><button type="button" onClick={() => setShow((v) => !v)}>{show ? 'Hide' : 'Show'}</button></div></label>
-        <label className="checkbox"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember email</label>
+        <label className="checkbox"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember username</label>
         <button className="primary" disabled={loading}>{loading ? <><span className="spinner small" />Signing in...</> : 'Sign in securely'}</button>
+        <button type="button" className="forgot-link" onClick={onForgot}>Forgot Username or Password?</button>
       </form></section>
+    </div>
+  );
+}
+
+function passwordStrength(password) {
+  let score = 0;
+  if (password.length >= 12) score++;
+  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) score++;
+  if (/\d/.test(password)) score++;
+  if (/[^A-Za-z0-9]/.test(password)) score++;
+  return { score, label: ['Very weak', 'Weak', 'Fair', 'Strong', 'Very strong'][score] };
+}
+
+function Setup({ onComplete }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryNumber, setRecoveryNumber] = useState('');
+  const [confirmRecoveryNumber, setConfirmRecoveryNumber] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [stored, setStored] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const strength = passwordStrength(password);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    if (password !== confirmPassword) return setError('Passwords do not match.');
+    if (!strongPassword(password)) return setError('Use 12+ characters with uppercase, lowercase, number and symbol.');
+    if (!/^\d{12,64}$/.test(recoveryNumber) || recoveryNumber !== confirmRecoveryNumber) return setError('Recovery number must contain 12-64 digits and both entries must match.');
+    if (!stored) return setError('Confirm that you have safely stored the recovery number.');
+    setLoading(true);
+    try {
+      await api.request('POST', '/api/admin/setup/initialize', { username, password, confirmPassword, recoveryNumber, confirmRecoveryNumber });
+      onComplete();
+    } catch (err) {
+      setError(err.message || 'Unable to create the Super Admin account.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="login-page setup-page">
+      <section className="login-brand"><div className="brand-lockup"><div className="brand-mark large">ST</div><div><strong>Salary Track</strong><span>First-Time Administration Setup</span></div></div><div className="login-visual"><span className="visual-ring" /><h2>Create your<br />admin account.</h2><p>This one-time setup secures the separate Super Admin application.</p></div></section>
+      <section className="login-panel setup-panel"><form onSubmit={submit}>
+        <span className="eyebrow">ONE-TIME SECURE SETUP</span><h1>Admin account</h1><p className="muted">Create credentials and a 12-digit or longer recovery number.</p>
+        {error && <div className="alert">{error}</div>}
+        <label>Admin username<input value={username} onChange={(e) => setUsername(e.target.value)} minLength={3} maxLength={24} pattern="[a-zA-Z0-9_]+" required /></label>
+        <label>Password<div className="password-row"><input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={72} required /><button type="button" onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div></label>
+        {password && <div className={`strength strength-${strength.score}`}><span /><span /><span /><span /><small>{strength.label}</small></div>}
+        <label>Confirm password<input type={showPassword ? 'text' : 'password'} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} minLength={12} maxLength={72} required /></label>
+        <label>Secret recovery number<div className="password-row"><input type={showRecovery ? 'text' : 'password'} inputMode="numeric" value={recoveryNumber} onChange={(e) => setRecoveryNumber(e.target.value.replace(/\D/g, '').slice(0, 64))} minLength={12} maxLength={64} required /><button type="button" onClick={() => setShowRecovery((v) => !v)}>{showRecovery ? 'Hide' : 'Show'}</button></div></label>
+        <label>Confirm secret recovery number<input type={showRecovery ? 'text' : 'password'} inputMode="numeric" value={confirmRecoveryNumber} onChange={(e) => setConfirmRecoveryNumber(e.target.value.replace(/\D/g, '').slice(0, 64))} minLength={12} maxLength={64} required /></label>
+        <label className="checkbox"><input type="checkbox" checked={stored} onChange={(e) => setStored(e.target.checked)} /> I have safely stored this recovery number.</label>
+        <button className="primary" disabled={loading}>{loading ? <><span className="spinner small" />Creating securely...</> : 'Create Super Admin'}</button>
+      </form></section>
+    </div>
+  );
+}
+
+function strongPassword(password) {
+  return password.length >= 12 && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password) && /[^A-Za-z0-9]/.test(password);
+}
+
+function Recovery({ onBack }) {
+  const [step, setStep] = useState('verify');
+  const [recoveryNumber, setRecoveryNumber] = useState('');
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [challenge, setChallenge] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const strength = passwordStrength(password);
+
+  async function verify(event) {
+    event.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.request('POST', '/api/admin/auth/recovery/verify', { recoveryNumber });
+      setChallenge(data.challenge);
+      setStep('reset');
+    } catch (err) {
+      setError('The recovery details could not be verified.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function reset(event) {
+    event.preventDefault();
+    setError('');
+    if (password !== confirmPassword) return setError('Passwords do not match.');
+    if (!strongPassword(password)) return setError('Use 12+ characters with uppercase, lowercase, number and symbol.');
+    setLoading(true);
+    try {
+      await api.request('POST', '/api/admin/auth/recovery/reset', { challenge, username, password, confirmPassword });
+      setStep('success');
+    } catch (err) {
+      setError(err.message || 'Unable to reset admin credentials.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="login-page setup-page">
+      <section className="login-brand"><div className="brand-lockup"><div className="brand-mark large">ST</div><div><strong>Salary Track</strong><span>Account Recovery</span></div></div><div className="login-visual"><span className="visual-ring" /><h2>{step === 'success' ? 'Recovery complete.' : <>Recover your<br />admin account.</>}</h2><p>Use the protected recovery number that was created during first-time setup.</p></div></section>
+      <section className="login-panel setup-panel">
+        {step === 'verify' && <form onSubmit={verify}>
+          <span className="eyebrow">SECURE RECOVERY</span><h1>Verify recovery number</h1><p className="muted">Enter the secret number associated with this Super Admin account.</p>
+          {error && <div className="alert">{error}</div>}
+          <label>Secret recovery number<div className="password-row"><input type={showRecovery ? 'text' : 'password'} inputMode="numeric" value={recoveryNumber} onChange={(e) => setRecoveryNumber(e.target.value.replace(/\D/g, '').slice(0, 64))} minLength={12} maxLength={64} required /><button type="button" onClick={() => setShowRecovery((v) => !v)}>{showRecovery ? 'Hide' : 'Show'}</button></div></label>
+          <button className="primary" disabled={loading}>{loading ? <><span className="spinner small" />Verifying...</> : 'Verify recovery number'}</button>
+          <button type="button" className="forgot-link" onClick={onBack}>Back to login</button>
+        </form>}
+        {step === 'reset' && <form onSubmit={reset}>
+          <span className="eyebrow">RECOVERY VERIFIED</span><h1>Create new credentials</h1><p className="muted">You can change both your username and password.</p>
+          {error && <div className="alert">{error}</div>}
+          <label>New admin username<input value={username} onChange={(e) => setUsername(e.target.value)} minLength={3} maxLength={24} pattern="[a-zA-Z0-9_]+" required /></label>
+          <label>New password<div className="password-row"><input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={72} required /><button type="button" onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div></label>
+          {password && <div className={`strength strength-${strength.score}`}><span /><span /><span /><span /><small>{strength.label}</small></div>}
+          <label>Confirm new password<input type={showPassword ? 'text' : 'password'} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} minLength={12} maxLength={72} required /></label>
+          <button className="primary" disabled={loading}>{loading ? <><span className="spinner small" />Saving credentials...</> : 'Reset and sign in'}</button>
+        </form>}
+        {step === 'success' && <div className="recovery-success"><div className="success-mark">✓</div><span className="eyebrow">RECOVERY COMPLETE</span><h1>Credentials updated</h1><p>Your new username and password are active. Existing sessions have been revoked.</p><button className="primary" onClick={onBack}>Return to login</button></div>}
+      </section>
     </div>
   );
 }
